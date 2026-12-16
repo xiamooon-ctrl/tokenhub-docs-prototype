@@ -1,6 +1,15 @@
 (function () {
-  const STORAGE_DOCS_KEY = 'sensenova_tokenhub_docs_v3';
-  const STORAGE_KEYS_KEY = 'sensenova_tokenhub_keys_v1';
+  const STORAGE_DOCS_KEY = 'sensenova_tokenhub_public_docs_v5';
+  const STORAGE_KEYS_KEY = 'sensenova_tokenhub_public_keys_v1';
+  const initialTitle = document.title;
+  // Both consoles share one static docs entry, independent of console query parameters.
+  const docsEntryUrl = new URL('#/docs', window.location.href);
+  docsEntryUrl.search = '';
+  const docPrefix = docsEntryUrl.hash + '/';
+  const isDocsEntry = window.location.hash === docsEntryUrl.hash || window.location.hash.startsWith(docPrefix);
+  const publicDocUrl = slug => docsEntryUrl.href + '/' + encodeURIComponent(slug);
+  // Local simulation only. No real credentials are stored or sent.
+  const demoCode = 'demo-' + window.crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
 
   const LOGO_SVG = `
     <svg class="brand-logo" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -28,6 +37,8 @@
     trash: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
     edit: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
     plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+    download: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`,
+    upload: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>`,
     settings: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`
   };
 
@@ -250,19 +261,111 @@
     return temp.innerHTML;
   }
 
+  function htmlToMarkdown(node) {
+    if (!node) return '';
+    if (!node.content_html && node.content_md) {
+      return `# ${node.title}\n\n${node.content_md}\n`;
+    }
+    const temp = document.createElement('div');
+    temp.innerHTML = getDocHtml(node);
+    const inlineToMd = (el) => {
+      let res = '';
+      el.childNodes.forEach((child) => {
+        if (child.nodeType === 3) {
+          res += child.textContent;
+        } else if (child.nodeType === 1) {
+          const tag = child.tagName;
+          if (tag === 'STRONG' || tag === 'B') res += `**${inlineToMd(child)}**`;
+          else if (tag === 'EM' || tag === 'I') res += `*${inlineToMd(child)}*`;
+          else if (tag === 'CODE') res += `\`${child.textContent}\``;
+          else if (tag === 'A') res += `[${inlineToMd(child)}](${child.getAttribute('href') || ''})`;
+          else if (tag === 'IMG') res += `![${child.getAttribute('alt') || 'image'}](${child.getAttribute('src') || ''})`;
+          else if (tag === 'BR') res += '\n';
+          else res += inlineToMd(child);
+        }
+      });
+      return res;
+    };
+    const blocks = [`# ${node.title}`];
+    temp.childNodes.forEach((el) => {
+      if (el.nodeType === 3) {
+        const t = el.textContent.trim();
+        if (t) blocks.push(t);
+        return;
+      }
+      if (el.nodeType !== 1) return;
+      const tag = el.tagName;
+      if (tag === 'H1') blocks.push(`# ${el.textContent.trim()}`);
+      else if (tag === 'H2') blocks.push(`## ${el.textContent.trim()}`);
+      else if (tag === 'H3') blocks.push(`### ${el.textContent.trim()}`);
+      else if (tag === 'BLOCKQUOTE') blocks.push(`> ${inlineToMd(el).trim().replace(/\n/g, '\n> ')}`);
+      else if (tag === 'UL') {
+        const items = Array.from(el.querySelectorAll(':scope > li')).map((li) => `- ${inlineToMd(li).trim()}`);
+        blocks.push(items.join('\n'));
+      } else if (tag === 'OL') {
+        const items = Array.from(el.querySelectorAll(':scope > li')).map((li, idx) => `${idx + 1}. ${inlineToMd(li).trim()}`);
+        blocks.push(items.join('\n'));
+      } else if (tag === 'TABLE') {
+        const rows = Array.from(el.querySelectorAll('tr')).map((tr) =>
+          Array.from(tr.querySelectorAll('th,td')).map((td) => inlineToMd(td).trim().replace(/\n/g, ' '))
+        );
+        if (rows.length) {
+          const header = `| ${rows[0].join(' | ')} |`;
+          const sep = `| ${rows[0].map(() => ':---').join(' | ')} |`;
+          const body = rows.slice(1).map((r) => `| ${r.join(' | ')} |`);
+          blocks.push([header, sep, ...body].join('\n'));
+        }
+      } else if (el.classList.contains('code-block-wrap')) {
+        const lang = (el.querySelector('.code-block-header span')?.textContent || '').trim();
+        const code = el.querySelector('.code-block-pre')?.textContent || '';
+        blocks.push(`\`\`\`${lang}\n${code}\n\`\`\``);
+      } else {
+        const txt = inlineToMd(el).trim();
+        if (txt) blocks.push(txt);
+      }
+    });
+    return blocks.join('\n\n') + '\n';
+  }
+
+  function downloadMarkdownFile(node) {
+    const mdText = htmlToMarkdown(node);
+    const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = (node.title || 'api-doc').replace(/[\\/:*?"<>|]/g, '-');
+    a.href = url;
+    a.download = `${safeName}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`已导出 ${safeName}.md`);
+  }
+
   // ==================== APP STATE ====================
   const state = {
-    view: 'console', // 'console' | 'docs' | 'admin'
+    view: isDocsEntry ? 'docs' : 'console',
     consoleTab: 'keys', // 'keys' | 'usage' | 'details'
     apiKeys: loadStorage(STORAGE_KEYS_KEY, window.INITIAL_API_KEYS),
     docs: loadStorage(STORAGE_DOCS_KEY, window.INITIAL_DOC_NODES),
-    activeDocId: 'doc-deepseek',
+    activeDocId: null, // renderDocsView selects the first published internal document.
     activeAdminId: 'doc-deepseek',
     expandedFolders: new Set(['folder-models']),
+    searchQuery: '',
     adminAuth: null, // null | { username, name, role, allowed: boolean }
     loginError: '',
     modal: null
   };
+
+  if (window.location.hash.startsWith(docPrefix)) {
+    const requestedDoc = getPublishedDocsOrdered().find(d =>
+      d.doc_mode !== 'external' && docPrefix + encodeURIComponent(d.slug) === window.location.hash
+    );
+    if (requestedDoc) {
+      state.activeDocId = requestedDoc.id;
+      state.expandedFolders.add(requestedDoc.parent_id);
+    }
+  }
 
   function getFolders() {
     return state.docs
@@ -323,11 +426,12 @@
   // ==================== NAVIGATION HELPERS ====================
   function openDocs(docId) {
     state.view = 'docs';
-    const published = getPublishedDocsOrdered();
-    if (docId && published.some((d) => d.id === docId)) {
+    state.searchQuery = '';
+    const publishedInternal = getPublishedDocsOrdered().filter((d) => d.doc_mode !== 'external');
+    if (docId && publishedInternal.some((d) => d.id === docId)) {
       state.activeDocId = docId;
-    } else if (!published.some((d) => d.id === state.activeDocId)) {
-      state.activeDocId = published[0] ? published[0].id : null;
+    } else if (!publishedInternal.some((d) => d.id === state.activeDocId)) {
+      state.activeDocId = publishedInternal[0] ? publishedInternal[0].id : null;
     }
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -345,6 +449,9 @@
   }
 
   function openConsole(tab = 'keys') {
+    if (isDocsEntry && window.location.hash) {
+      history.replaceState(null, '', window.location.href.split('#')[0]);
+    }
     state.view = 'console';
     state.consoleTab = tab;
     render();
@@ -365,13 +472,13 @@
           <span class="context-pill">企业控制台</span>
         </div>
         <div class="topbar-right">
-          <button class="nav-doc-btn" id="topbar-open-docs" title="新标签页打开正式 API 文档站">
+          <a class="nav-doc-btn" id="topbar-open-docs" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer" title="新标签页打开正式 API 文档站">
             ${ICONS.book}
             <span>API 文档</span>
             ${ICONS.ext}
-          </button>
+          </a>
           <span class="lang-pill">${ICONS.globe} 中</span>
-          <span class="avatar-circle" title="企业账号">X</span>
+          <span class="avatar-circle" title="演示账号">D</span>
         </div>
       </header>
     `;
@@ -481,10 +588,11 @@
   // ==================== RENDER: PUBLIC DOCS (/docs) ====================
   function renderDocsView() {
     const publishedDocs = getPublishedDocsOrdered();
-    const activeDoc = publishedDocs.find((d) => d.id === state.activeDocId) || publishedDocs[0] || null;
+    const internalPublished = publishedDocs.filter((d) => d.doc_mode !== 'external');
+    const activeDoc = internalPublished.find((d) => d.id === state.activeDocId) || internalPublished[0] || null;
     if (activeDoc) state.activeDocId = activeDoc.id;
 
-    // Sidebar tree (published only)
+    // Sidebar tree (published only; external docs open in new tab)
     const foldersHtml = getFolders()
       .map((f) => {
         const children = getChildren(f.id, true);
@@ -500,12 +608,15 @@
               isOpen
                 ? `<div class="tree-children">
                     ${children
-                      .map(
-                        (d) => `
-                        <button class="tree-doc-btn ${activeDoc && d.id === activeDoc.id ? 'active' : ''}" data-select-doc="${d.id}">
-                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(d.title)}</span>
-                        </button>
-                      `
+                      .map((d) =>
+                        d.doc_mode === 'external'
+                          ? `<button class="tree-doc-btn" data-open-ext="${escHtml(d.external_url || '')}" data-ext-title="${escHtml(d.title)}" title="跳转外部文档：${escHtml(d.external_url || '')}">
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(d.title)}</span>
+                              <span style="color:#90a1b9;flex-shrink:0;">${ICONS.ext}</span>
+                            </button>`
+                          : `<button class="tree-doc-btn ${activeDoc && d.id === activeDoc.id ? 'active' : ''}" data-select-doc="${d.id}">
+                              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(d.title)}</span>
+                            </button>`
                       )
                       .join('')}
                   </div>`
@@ -516,15 +627,58 @@
       })
       .join('');
 
+    // Search results (published docs including external titles)
+    let searchDropdown = '';
+    const q = (state.searchQuery || '').trim().toLowerCase();
+    if (q) {
+      const matches = publishedDocs.filter((d) => {
+        const text = (d.content_html ? d.content_html.replace(/<[^>]+>/g, ' ') : d.content_md || '').toLowerCase();
+        return d.title.toLowerCase().includes(q) || text.includes(q);
+      });
+      searchDropdown = `
+        <div class="search-dropdown">
+          ${
+            matches.length
+              ? matches
+                  .map((m) => {
+                    if (m.doc_mode === 'external') {
+                      return `
+                        <div class="search-item" data-open-ext="${escHtml(m.external_url || '')}" data-ext-title="${escHtml(m.title)}">
+                          <div class="search-item-title" style="display:flex;align-items:center;justify-content:space-between;">
+                            <span>${escHtml(m.title)}</span>
+                            <span class="status-badge draft" style="font-size:10px;">外部文档 ↗</span>
+                          </div>
+                          <div class="search-item-snippet">点击新标签页跳转：${escHtml(m.external_url || '')}</div>
+                        </div>
+                      `;
+                    }
+                    const plain = (m.content_html ? m.content_html.replace(/<[^>]+>/g, ' ') : m.content_md || '')
+                      .replace(/[#*`>|_-]/g, ' ')
+                      .replace(/\s+/g, ' ')
+                      .trim();
+                    return `
+                      <div class="search-item" data-search-pick="${m.id}">
+                        <div class="search-item-title">${escHtml(m.title)}</div>
+                        <div class="search-item-snippet">${escHtml(plain.slice(0, 110))}...</div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+              : `<div style="padding:16px;text-align:center;color:#90a1b9;font-size:12.5px;">未找到与“${escHtml(state.searchQuery)}”匹配的已发布文档</div>`
+          }
+        </div>
+      `;
+    }
+
     // Center & TOC
     let centerHtml = '';
     let tocHtml = '';
     if (activeDoc) {
       const parentFolder = state.docs.find((f) => f.id === activeDoc.parent_id);
       const { html: renderedMd, toc } = preparePublicDocHtml(activeDoc);
-      const idx = publishedDocs.findIndex((d) => d.id === activeDoc.id);
-      const prevDoc = idx > 0 ? publishedDocs[idx - 1] : null;
-      const nextDoc = idx < publishedDocs.length - 1 ? publishedDocs[idx + 1] : null;
+      const idx = internalPublished.findIndex((d) => d.id === activeDoc.id);
+      const prevDoc = idx > 0 ? internalPublished[idx - 1] : null;
+      const nextDoc = idx < internalPublished.length - 1 ? internalPublished[idx + 1] : null;
 
       centerHtml = `
         <article class="doc-article-card">
@@ -533,7 +687,12 @@
             <span>/</span>
             <span>${escHtml(parentFolder ? parentFolder.title : '文档')}</span>
           </div>
-          <h1 class="doc-title">${escHtml(activeDoc.title)}</h1>
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+            <h1 class="doc-title" style="margin-bottom:8px;">${escHtml(activeDoc.title)}</h1>
+            <button class="btn-outline btn-sm" id="btn-download-md" style="height:32px;flex-shrink:0;" title="导出为 Markdown (.md) 文件">
+              ${ICONS.download}<span>下载 .md</span>
+            </button>
+          </div>
           <div class="doc-meta-row">
             <span>最后更新：${escHtml(activeDoc.published_at || activeDoc.updated_at)}</span>
             <span class="doc-slug-chip">/docs/${escHtml(activeDoc.slug)}</span>
@@ -582,7 +741,7 @@
     } else {
       centerHtml = `
         <div class="doc-article-card" style="text-align:center;padding:60px 24px;color:#62748e;">
-          暂无已发布的文档，请前往文档管理后台发布文档。
+          暂无已发布的站内文档，请前往文档管理后台发布文档。
         </div>
       `;
     }
@@ -598,6 +757,13 @@
             </div>
           </div>
           <span class="context-pill">API 文档</span>
+        </div>
+        <div class="topbar-center">
+          <div class="search-box">
+            <span class="search-icon">${ICONS.search}</span>
+            <input type="text" class="search-input" id="docs-search-input" placeholder="搜索模型、参数、错误码（如 Deepseek、429）..." value="${escHtml(state.searchQuery)}" />
+            ${searchDropdown}
+          </div>
         </div>
         <div class="topbar-right">
           <button class="btn-outline" id="btn-to-admin">${ICONS.settings}<span>文档管理后台（演示）</span></button>
@@ -648,18 +814,18 @@
                 </div>
               `
               : `
-                <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;background:var(--primary-soft);color:var(--primary);font-size:11.5px;font-weight:600;margin-bottom:12px;">内部后台账号密码登录 · 白名单权限校验</div>
+                <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;background:var(--primary-soft);color:var(--primary);font-size:11.5px;font-weight:600;margin-bottom:12px;">演示账号登录 · 白名单权限校验</div>
                 <h2 style="font-size:20px;font-weight:800;color:#0f172b;margin-bottom:6px;">登录 TokenHub 文档管理后台</h2>
                 <p style="font-size:13px;color:#62748e;line-height:1.6;margin-bottom:18px;">
-                  请使用内部运营后台账号密码登录，系统将自动校验账号是否在文档编辑白名单内。
+                  仅供原型演示。请用下方按钮填入模拟账号，请勿输入真实账号或密码。编辑内容仅保存在当前浏览器。
                 </p>
                 <div class="field-group" style="margin-bottom:12px;">
                   <label>登录账号</label>
-                  <input class="field-input" id="login-username" placeholder="请输入账号，如 xianminnan" autocomplete="off" />
+                  <input class="field-input" id="login-username" placeholder="请输入账号，如 demo_editor" autocomplete="off" />
                 </div>
                 <div class="field-group" style="margin-bottom:14px;">
                   <label>密码</label>
-                  <input class="field-input" id="login-password" type="password" placeholder="请输入密码" />
+                  <input class="field-input" id="login-password" type="password" autocomplete="off" placeholder="使用下方按钮填入演示密码" />
                 </div>
                 ${
                   state.loginError
@@ -668,9 +834,9 @@
                 }
                 <button class="btn-primary" id="btn-login-submit" style="width:100%;height:38px;border-radius:10px;margin-bottom:16px;">登录管理后台</button>
                 <div style="border-top:1px solid #f1f5f9;padding-top:14px;">
-                  <div style="font-size:11.5px;color:#90a1b9;margin-bottom:8px;">评审演示快捷填入：</div>
+                  <div style="font-size:11.5px;color:#90a1b9;margin-bottom:8px;">演示账号快捷填入：</div>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="btn-outline btn-sm" id="btn-fill-whitelist" type="button">填入白名单账号（先闽楠）</button>
+                    <button class="btn-outline btn-sm" id="btn-fill-whitelist" type="button">填入白名单账号（示例编辑员）</button>
                     <button class="btn-outline btn-sm" id="btn-fill-normal" type="button">填入非白名单账号（测试 403）</button>
                   </div>
                 </div>
@@ -712,10 +878,11 @@
                   <div class="admin-node-row ${activeNode && activeNode.id === d.id ? 'active' : ''}" draggable="true" data-drag-id="${d.id}" data-drag-type="doc" data-parent-id="${f.id}" data-admin-select="${d.id}">
                     <div class="admin-node-left">
                       <span class="drag-handle" title="长按拖动排序或跨目录移动">⋮⋮</span>
-                      <span style="color:#90a1b9;">${ICONS.file}</span>
+                      <span style="color:${d.doc_mode === 'external' ? '#6948e2' : '#90a1b9'};">${d.doc_mode === 'external' ? ICONS.ext : ICONS.file}</span>
                       <span class="admin-node-name">${escHtml(d.title)}</span>
                     </div>
                     <div class="admin-node-actions">
+                      ${d.doc_mode === 'external' ? `<span class="status-badge" style="background:rgba(105,72,226,0.1);color:#6948e2;">外链</span>` : ''}
                       <span class="status-badge ${d.status}">${d.status === 'published' ? '已发布' : '草稿'}</span>
                       <button class="icon-mini-btn danger" title="删除文档" data-del-node="${d.id}">${ICONS.trash}</button>
                     </div>
@@ -731,7 +898,8 @@
 
     let editorHtml = '';
     if (activeNode && activeNode.node_type === 'doc') {
-      const editableHtml = prepareEditorDocHtml(activeNode);
+      const isExternal = activeNode.doc_mode === 'external';
+      const editableHtml = isExternal ? '' : prepareEditorDocHtml(activeNode);
       const folderOptions = folders
         .map((f) => `<option value="${f.id}" ${activeNode.parent_id === f.id ? 'selected' : ''}>${escHtml(f.title)}</option>`)
         .join('');
@@ -759,47 +927,83 @@
               </button>
             </div>
           </div>
-          <div class="admin-meta-fields" style="grid-template-columns:1.2fr 1.6fr;">
+          <div class="admin-meta-fields" style="grid-template-columns:1fr 1fr 1.6fr;">
+            <div class="field-group">
+              <label>文档类型</label>
+              <select class="field-input" id="edit-doc-mode">
+                <option value="internal" ${!isExternal ? 'selected' : ''}>站内文档（自主编辑维护）</option>
+                <option value="external" ${isExternal ? 'selected' : ''}>外链跳转（外部团队维护）</option>
+              </select>
+            </div>
             <div class="field-group">
               <label>所属目录</label>
               <select class="field-input" id="edit-parent">${folderOptions}</select>
             </div>
             <div class="field-group">
-              <label>对外访问链接（系统自动生成，无需手动填写）</label>
-              <div style="display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
-                <span style="font-family:var(--font-mono);font-size:12px;color:#62748e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">https://platform.sensenova.cn/docs/${escHtml(activeNode.slug)}</span>
-                <button class="btn-outline btn-sm" id="btn-copy-doc-url" style="height:24px;padding:0 8px;font-size:11.5px;">复制链接</button>
-              </div>
+              <label>${isExternal ? '外部跳转地址（客户点击将直接跳转）' : '对外访问链接（系统自动生成，无需手动填写）'}</label>
+              ${
+                isExternal
+                  ? `<div style="display:flex;gap:6px;">
+                      <input class="field-input" id="edit-external-url" value="${escHtml(activeNode.external_url || '')}" placeholder="粘贴外部文档链接..." style="font-family:var(--font-mono);font-size:12px;" />
+                      <button class="btn-outline btn-sm" id="btn-test-ext-url" style="height:34px;flex-shrink:0;">测试跳转</button>
+                    </div>`
+                  : `<div style="display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
+                      <span style="font-family:var(--font-mono);font-size:12px;color:#62748e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(publicDocUrl(activeNode.slug))}</span>
+                      <button class="btn-outline btn-sm" id="btn-copy-doc-url" style="height:24px;padding:0 8px;font-size:11.5px;">复制链接</button>
+                    </div>`
+              }
             </div>
           </div>
         </div>
-        <div class="editor-toolbar">
-          <div class="toolbar-btns">
-            <button class="toolbar-btn" data-wysiwyg-cmd="p" title="正文段落">正文</button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="h2" title="二级标题"><strong>H2</strong></button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="h3" title="三级标题"><strong>H3</strong></button>
-            <span class="toolbar-sep"></span>
-            <button class="toolbar-btn" data-wysiwyg-cmd="bold" title="加粗"><strong>B</strong></button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="italic" title="斜体"><em>I</em></button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="inlineCode" title="行内代码" style="font-family:var(--font-mono);font-size:11.5px;">&lt;/&gt;</button>
-            <span class="toolbar-sep"></span>
-            <button class="toolbar-btn" data-wysiwyg-cmd="ul" title="无序列表">• 列表</button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="ol" title="有序列表">1. 编号</button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="quote" title="引用提示块">❝ 提示块</button>
-            <span class="toolbar-sep"></span>
-            <button class="toolbar-btn" data-wysiwyg-cmd="table" title="在光标处插入表格">+ 表格</button>
-            <button class="toolbar-btn" data-wysiwyg-cmd="codeBlock" title="在光标处插入代码块">+ 代码块</button>
-            <button class="toolbar-btn" id="btn-insert-image" title="在光标处插入本地图片">+ 插入图片</button>
-            <input type="file" id="hidden-image-input" accept="image/*" class="hidden" />
-          </div>
-          <span style="font-size:11.5px;color:#90a1b9;">所见即所得编辑 · 支持直接粘贴截图</span>
-        </div>
-        <div class="wysiwyg-scroll">
-          <div class="wysiwyg-paper">
-            <input class="wysiwyg-title-input" id="edit-title" value="${escHtml(activeNode.title)}" placeholder="请输入文档标题..." />
-            <div class="md-body wysiwyg-canvas" id="wysiwyg-editor" contenteditable="true">${editableHtml}</div>
-          </div>
-        </div>
+        ${
+          isExternal
+            ? `
+              <div class="wysiwyg-scroll">
+                <div class="wysiwyg-paper" style="max-width:660px;">
+                  <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;background:rgba(105,72,226,0.08);color:#6948e2;font-size:12px;font-weight:600;margin-bottom:14px;">外链跳转模式 · 无需维护正文</div>
+                  <div class="field-group" style="margin-bottom:16px;">
+                    <label>目录展示标题（模型名称）</label>
+                    <input class="field-input" id="edit-title" value="${escHtml(activeNode.title)}" style="height:40px;font-size:15px;font-weight:700;" />
+                  </div>
+                  <p style="font-size:13px;color:#62748e;line-height:1.7;">
+                    当前文档设置为<strong>「外链跳转」</strong>（适用于 MiniMax 等由第三方维护的文档）。在前台 <code>/docs</code> 左侧目录中将展示标题及外链图标 <code>↗</code>，客户点击后会直接新标签页打开上方配置的外部文档地址。
+                  </p>
+                </div>
+              </div>
+            `
+            : `
+              <div class="editor-toolbar">
+                <div class="toolbar-btns">
+                  <button class="toolbar-btn" id="btn-import-md" title="上传本地 Markdown (.md) 文件并回填编辑器" style="background:#f3f1fd;color:#5335c4;border-color:rgba(105,72,226,0.25);">${ICONS.upload}<span>导入 .md</span></button>
+                  <input type="file" id="hidden-md-input" accept=".md,.markdown,.txt" class="hidden" />
+                  <span class="toolbar-sep"></span>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="p" title="正文段落">正文</button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="h2" title="二级标题"><strong>H2</strong></button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="h3" title="三级标题"><strong>H3</strong></button>
+                  <span class="toolbar-sep"></span>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="bold" title="加粗"><strong>B</strong></button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="italic" title="斜体"><em>I</em></button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="inlineCode" title="行内代码" style="font-family:var(--font-mono);font-size:11.5px;">&lt;/&gt;</button>
+                  <span class="toolbar-sep"></span>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="ul" title="无序列表">• 列表</button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="ol" title="有序列表">1. 编号</button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="quote" title="引用提示块">❝ 提示块</button>
+                  <span class="toolbar-sep"></span>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="table" title="在光标处插入表格">+ 表格</button>
+                  <button class="toolbar-btn" data-wysiwyg-cmd="codeBlock" title="在光标处插入代码块">+ 代码块</button>
+                  <button class="toolbar-btn" id="btn-insert-image" title="在光标处插入本地图片">+ 插入图片</button>
+                  <input type="file" id="hidden-image-input" accept="image/*" class="hidden" />
+                </div>
+                <span style="font-size:11.5px;color:#90a1b9;">所见即所得 · 支持导入 .md 与粘贴截图</span>
+              </div>
+              <div class="wysiwyg-scroll">
+                <div class="wysiwyg-paper">
+                  <input class="wysiwyg-title-input" id="edit-title" value="${escHtml(activeNode.title)}" placeholder="请输入文档标题..." />
+                  <div class="md-body wysiwyg-canvas" id="wysiwyg-editor" contenteditable="true">${editableHtml}</div>
+                </div>
+              </div>
+            `
+        }
       `;
     } else if (activeNode && activeNode.node_type === 'folder') {
       const childCount = getChildren(activeNode.id, false).length;
@@ -871,7 +1075,7 @@
             <div class="modal-body">
               <div class="field-group">
                 <label>API Key 名称（建议包含领用人或用途）</label>
-                <input class="field-input" id="input-new-key-name" placeholder="例如：张三-Agent研发测试" autofocus />
+                <input class="field-input" id="input-new-key-name" placeholder="例如：示例应用测试" autofocus />
               </div>
             </div>
             <div class="modal-footer">
@@ -892,14 +1096,14 @@
               <button class="icon-mini-btn" id="modal-close">✕</button>
             </div>
             <div class="modal-body">
-              <p style="font-size:13px;color:#45556c;">请立即复制并妥善保存您的密钥，关闭弹窗后将无法再次查看完整明文：</p>
+              <p style="font-size:13px;color:#45556c;">此处仅生成演示密钥，不能调用真实服务。关闭弹窗后将无法再次查看完整明文：</p>
               <div class="key-result-box">
                 <span>${escHtml(state.modal.fullKey)}</span>
                 <button class="btn-outline btn-sm" id="btn-copy-created-key">${ICONS.copy}<span>复制</span></button>
               </div>
               <div class="key-guide-box">
                 <span>已获取 Key？</span>
-                <span class="key-guide-link" id="modal-jump-quickstart">查看快速接入指南（API 文档） →</span>
+                <a class="key-guide-link" id="modal-jump-quickstart" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer" title="新标签页打开快速接入指南">查看快速接入指南（API 文档） →</a>
               </div>
             </div>
             <div class="modal-footer">
@@ -947,6 +1151,7 @@
   // ==================== MAIN RENDER & EVENT BINDING ====================
   function render() {
     const root = document.getElementById('app');
+    document.title = state.view === 'docs' ? 'API 文档 · 日日新 SenseNova' : initialTitle;
     let body = '';
     if (state.view === 'console') body = renderConsoleView();
     else if (state.view === 'docs') body = renderDocsView();
@@ -968,9 +1173,6 @@
     });
 
     // Console events
-    const openDocsBtn = document.getElementById('topbar-open-docs');
-    if (openDocsBtn) openDocsBtn.onclick = () => openDocs('doc-deepseek');
-
     document.querySelectorAll('[data-console-tab]').forEach((btn) => {
       btn.onclick = () => {
         state.consoleTab = btn.dataset.consoleTab;
@@ -1014,6 +1216,48 @@
       el.onclick = () => openDocs(el.dataset.selectDoc);
     });
 
+    // External link docs in /docs sidebar or search dropdown
+    document.querySelectorAll('[data-open-ext]').forEach((el) => {
+      el.onclick = () => {
+        const url = el.dataset.openExt;
+        const title = el.dataset.extTitle || '外部文档';
+        if (url) {
+          window.open(url, '_blank', 'noopener');
+          showToast(`已在新标签页打开外部文档「${title}」`);
+        } else {
+          showToast('该外链文档尚未配置跳转地址');
+        }
+      };
+    });
+
+    // Top search in /docs
+    const searchInput = document.getElementById('docs-search-input');
+    if (searchInput) {
+      searchInput.oninput = (e) => {
+        state.searchQuery = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const fresh = document.getElementById('docs-search-input');
+        if (fresh) {
+          fresh.focus();
+          fresh.setSelectionRange(pos, pos);
+        }
+      };
+    }
+
+    document.querySelectorAll('[data-search-pick]').forEach((el) => {
+      el.onclick = () => openDocs(el.dataset.searchPick);
+    });
+
+    // Download .md button on /docs
+    const downloadMdBtn = document.getElementById('btn-download-md');
+    if (downloadMdBtn) {
+      downloadMdBtn.onclick = () => {
+        const doc = state.docs.find((d) => d.id === state.activeDocId);
+        if (doc) downloadMarkdownFile(doc);
+      };
+    }
+
     document.querySelectorAll('[data-toc-target]').forEach((el) => {
       el.onclick = () => {
         const target = document.getElementById(el.dataset.tocTarget);
@@ -1027,9 +1271,8 @@
 
     // Admin Password + Whitelist Auth Gate events
     const DEMO_ACCOUNTS = {
-      xianminnan: { username: 'xianminnan', password: '123456', name: '先闽楠', role: '产品 Owner', allowed: true },
-      admin: { username: 'admin', password: '123456', name: '先闽楠', role: '产品 Owner', allowed: true },
-      zhangsan: { username: 'zhangsan', password: '123456', name: '张三', role: '普通员工', allowed: false }
+      demo_editor: { username: 'demo_editor', password: demoCode, name: '示例编辑员', role: '编辑员', allowed: true },
+      demo_viewer: { username: 'demo_viewer', password: demoCode, name: '示例访客', role: '访客', allowed: false }
     };
 
     const fillWhitelistBtn = document.getElementById('btn-fill-whitelist');
@@ -1037,8 +1280,8 @@
       fillWhitelistBtn.onclick = () => {
         const u = document.getElementById('login-username');
         const p = document.getElementById('login-password');
-        if (u) u.value = 'xianminnan';
-        if (p) p.value = '123456';
+        if (u) u.value = 'demo_editor';
+        if (p) p.value = demoCode;
       };
     }
 
@@ -1047,8 +1290,8 @@
       fillNormalBtn.onclick = () => {
         const u = document.getElementById('login-username');
         const p = document.getElementById('login-password');
-        if (u) u.value = 'zhangsan';
-        if (p) p.value = '123456';
+        if (u) u.value = 'demo_viewer';
+        if (p) p.value = demoCode;
       };
     }
 
@@ -1105,7 +1348,61 @@
     if (copyDocUrlBtn) {
       copyDocUrlBtn.onclick = () => {
         const node = state.docs.find((d) => d.id === state.activeAdminId);
-        if (node) copyText(`https://platform.sensenova.cn/docs/${node.slug}`, '文档链接已复制，可直接发给客户');
+        if (node) copyText(publicDocUrl(node.slug), '演示文档链接已复制');
+      };
+    }
+
+    const docModeSelect = document.getElementById('edit-doc-mode');
+    if (docModeSelect) {
+      docModeSelect.onchange = () => {
+        const node = state.docs.find((d) => d.id === state.activeAdminId);
+        if (!node) return;
+        node.title = (document.getElementById('edit-title')?.value || '').trim() || node.title;
+        node.doc_mode = docModeSelect.value;
+        saveStorage(STORAGE_DOCS_KEY, state.docs);
+        render();
+      };
+    }
+
+    const testExtUrlBtn = document.getElementById('btn-test-ext-url');
+    if (testExtUrlBtn) {
+      testExtUrlBtn.onclick = () => {
+        const url = (document.getElementById('edit-external-url')?.value || '').trim();
+        if (url) window.open(url, '_blank', 'noopener');
+        else showToast('请先填写外部文档链接');
+      };
+    }
+
+    // Import .md file directly into WYSIWYG editor
+    const importMdBtn = document.getElementById('btn-import-md');
+    const hiddenMdInput = document.getElementById('hidden-md-input');
+    if (importMdBtn && hiddenMdInput) {
+      importMdBtn.onclick = () => hiddenMdInput.click();
+      hiddenMdInput.onchange = (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          let rawMd = String(reader.result || '').replace(/\r\n/g, '\n');
+          const node = state.docs.find((d) => d.id === state.activeAdminId);
+          if (!node) return;
+          const h1Match = rawMd.match(/^#\s+(.+)\n?/);
+          if (h1Match) {
+            node.title = h1Match[1].trim();
+            rawMd = rawMd.replace(/^#\s+.+\n?/, '').trim();
+          } else {
+            node.title = file.name.replace(/\.(md|markdown|txt)$/i, '');
+          }
+          node.content_md = rawMd;
+          node.content_html = renderMarkdown(rawMd).html;
+          node.updated_by = (state.adminAuth && state.adminAuth.name) || '示例编辑员';
+          node.updated_at = nowStr();
+          saveStorage(STORAGE_DOCS_KEY, state.docs);
+          showToast(`已成功导入「${file.name}」，检查后点击「发布」即可同步前台`);
+          render();
+        };
+        reader.readAsText(file, 'utf-8');
+        hiddenMdInput.value = '';
       };
     }
 
@@ -1148,10 +1445,10 @@
         slug: 'new-doc-' + String(Date.now()).slice(-4),
         sort_order: 50,
         status: 'draft',
-        updated_by: (state.adminAuth && state.adminAuth.name) || '先闽楠',
+        updated_by: (state.adminAuth && state.adminAuth.name) || '示例编辑员',
         updated_at: nowStr(),
         published_at: null,
-        content_md: `## 一、接口说明\n\n在此输入接口描述与调用示例...\n\n\`\`\`bash\ncurl https://token.sensenova.cn/v1/chat/completions \\\n  -H "Authorization: Bearer sk-your-api-key"\n\`\`\``
+        content_md: `## 一、接口说明\n\n在此输入接口描述与调用示例...\n\n\`\`\`bash\ncurl https://api.example.invalid/v1/chat/completions \\\n  -H "Authorization: Bearer {demo_api_key}"\n\`\`\``
       };
       state.docs.push(newDoc);
       saveStorage(STORAGE_DOCS_KEY, state.docs);
@@ -1184,7 +1481,7 @@
           sort_order: 60,
           status: 'published',
           content_md: '',
-          updated_by: (state.adminAuth && state.adminAuth.name) || '先闽楠',
+          updated_by: (state.adminAuth && state.adminAuth.name) || '示例编辑员',
           updated_at: nowStr(),
           published_at: nowStr()
         };
@@ -1477,10 +1774,13 @@
       if (!node || node.node_type !== 'doc') return null;
       node.title = (document.getElementById('edit-title')?.value || '').trim() || '未命名文档';
       node.parent_id = document.getElementById('edit-parent')?.value || node.parent_id;
-      if (wysiwygEl) {
+      node.doc_mode = document.getElementById('edit-doc-mode')?.value || node.doc_mode || 'internal';
+      if (node.doc_mode === 'external') {
+        node.external_url = (document.getElementById('edit-external-url')?.value || '').trim();
+      } else if (wysiwygEl) {
         node.content_html = wysiwygEl.innerHTML;
       }
-      node.updated_by = (state.adminAuth && state.adminAuth.name) || '先闽楠';
+      node.updated_by = (state.adminAuth && state.adminAuth.name) || '示例编辑员';
       node.updated_at = nowStr();
       if (targetStatus) {
         node.status = targetStatus;
@@ -1549,13 +1849,13 @@
     const confirmKeyBtn = document.getElementById('modal-confirm-key');
     if (confirmKeyBtn) {
       confirmKeyBtn.onclick = () => {
-        const name = (document.getElementById('input-new-key-name')?.value || '').trim() || '新创建的企业 Key';
+        const name = (document.getElementById('input-new-key-name')?.value || '').trim() || '新建演示 Key';
         const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-        const fullKey = `sk-sn-live-${Math.random().toString(36).slice(2, 14)}${suffix}`;
+        const fullKey = `demo-key-${Math.random().toString(36).slice(2, 14)}${suffix}`;
         state.apiKeys.unshift({
           id: 'key-' + Date.now(),
           name,
-          masked: `sk-s••••••${suffix}`,
+          masked: `demo-••••••${suffix}`,
           createdAt: nowStr() + ':00',
           lastUsed: '-'
         });
@@ -1568,14 +1868,6 @@
     const copyCreatedKey = document.getElementById('btn-copy-created-key');
     if (copyCreatedKey) {
       copyCreatedKey.onclick = () => copyText(state.modal.fullKey, 'API Key 已复制');
-    }
-
-    const jumpQuickStart = document.getElementById('modal-jump-quickstart');
-    if (jumpQuickStart) {
-      jumpQuickStart.onclick = () => {
-        state.modal = null;
-        openDocs('doc-deepseek');
-      };
     }
 
     const confirmDeleteBtn = document.getElementById('modal-confirm-delete');

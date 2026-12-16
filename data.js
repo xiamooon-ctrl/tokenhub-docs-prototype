@@ -1,17 +1,17 @@
 window.INITIAL_API_KEYS = [
   {
     id: 'key-1',
-    name: 'AI原生平台研发组-测试Key',
-    masked: 'sk-u••••••bISw',
-    createdAt: '2026-12-10 14:22:18',
-    lastUsed: '2026-12-15 09:41:05'
+    name: '示例应用 A',
+    masked: 'demo-••••••0001',
+    createdAt: '2026-01-10 10:00:00',
+    lastUsed: '2026-01-10 10:00:00'
   },
   {
     id: 'key-2',
-    name: 'TokenHub架构组-Agent压测',
-    masked: 'sk-a••••••9KpQ',
-    createdAt: '2026-12-12 18:05:44',
-    lastUsed: '2026-12-15 10:12:30'
+    name: '示例应用 B',
+    masked: 'demo-••••••0002',
+    createdAt: '2026-01-10 10:00:00',
+    lastUsed: '2026-01-10 10:00:00'
   }
 ];
 
@@ -25,250 +25,368 @@ window.INITIAL_DOC_NODES = [
     sort_order: 10,
     status: 'published',
     content_md: '',
-    updated_by: '先闽楠',
-    updated_at: '2026-12-15 11:45',
-    published_at: '2026-12-15 11:45'
+    updated_by: '示例编辑员',
+    updated_at: '2026-01-10 10:00',
+    published_at: '2026-01-10 10:00'
   },
   {
     id: 'doc-deepseek',
     parent_id: 'folder-models',
     node_type: 'doc',
-    title: 'Deepseek-4.1-flash',
-    slug: 'deepseek-4-1-flash',
+    doc_mode: 'internal',
+    external_url: '',
+    title: 'DeepSeek-V4.1-Flash',
+    slug: 'deepseek-v4-1-flash',
     sort_order: 10,
     status: 'published',
-    updated_by: '先闽楠',
-    updated_at: '2026-12-15 11:45',
-    published_at: '2026-12-15 11:45',
-    content_md: `**Deepseek-4.1-flash** 是面向高并发推理、代码生成与多步 Agent 工具调用的轻量高速模型，兼容 OpenAI Chat Completions 协议。
+    updated_by: '示例编辑员',
+    updated_at: '2026-01-10 10:00',
+    published_at: '2026-01-10 10:00',
+    content_md: `> **公开演示**：下方示例仅用于展示文档结构。地址和密钥均为占位符，请勿填入真实密钥。
 
-## 一、接入地址与鉴权
+## 各接口请求地址
 
-- **Base URL**：\`https://token.sensenova.cn/v1\`
-- **接口路径**：\`POST /v1/chat/completions\`
-- **模型标识（Model ID）**：\`Deepseek-4.1-flash\`
-- **鉴权方式**：HTTP Header 携带 \`Authorization: Bearer <YOUR_API_KEY>\`（在控制台 **API Keys** 页面创建获取）
+| 接口 | 请求地址 |
+| :--- | :--- |
+| OpenAI 兼容接口 | \`https://api.example.invalid/v1/chat/completions\` |
+| Anthropic 兼容接口 | \`https://api.example.invalid/v1/messages\` |
+| Responses 兼容接口 | \`https://api.example.invalid/v1/responses\` |
+
+## 快速开始
+
+使用 SenseNova TokenHub API 只需 3 步：
+
+1. 打开演示控制台
+2. 在 [企业控制台 → API Keys](./) 创建演示密钥
+3. OpenAI / Responses SDK 将 \`base_url\` 设为 \`https://api.example.invalid/v1\`；Anthropic SDK 将 \`ANTHROPIC_BASE_URL\` 设为 \`https://api.example.invalid\`（SDK 会请求 \`/v1/messages\`）；模型用 \`deepseek-v4.1-flash\`
+
+\`\`\`bash
+# v1/chat/completions
+curl --location 'https://api.example.invalid/v1/chat/completions' \\
+--header 'x-session-id: test-session' \\
+--header 'Authorization: Bearer {demo_api_key}' \\
+--header 'Content-Type: application/json' \\
+--data '{
+    "messages": [
+        {
+            "role": "user",
+            "content": "Explain why the sky is blue, briefly."
+        }
+    ],
+    "thinking": {
+        "type": "enabled"
+    },
+    "reasoning_effort": "high",
+    "model": "deepseek-v4.1-flash",
+    "stream": true
+}'
+\`\`\`
+
+## 鉴权
+
+所有 API 请求必须在 HTTP Header 中携带 Bearer Token：
+
+\`\`\`http
+Authorization: Bearer {demo_api_key}
+\`\`\`
+
+这里只展示鉴权格式，不会向任何服务发起真实请求。客户端示例使用占位符。
+
+> **Anthropic 鉴权**：TokenHub 上 \`/v1/messages\` 可使用 \`Authorization: Bearer {demo_api_key}\`；亦支持 Anthropic 官方常用的 \`x-api-key: {demo_api_key}\`。SDK 可将 \`base_url\` 设为 \`https://api.example.invalid\`，并通过 \`api_key\` 传入密钥。
+
+## 模型规格与限制
+
+| 项目 | 示例值 |
+| :--- | :--- |
+| 消息类型 | 文本、图像 |
+| 输出格式 | 文本、JSON |
+| 请求方式 | 流式、非流式 |
+
+### 使用限制
+
+演示环境不提供真实模型调用。接入参数与限制以正式服务文档为准。
+
+## 图像输入
+
+下方展示如何在用户消息里同时包含文本和图片地址。
+
+\`\`\`bash
+curl --location 'https://api.example.invalid/v1/chat/completions' \\
+--header 'x-session-id: test-session' \\
+--header 'Authorization: Bearer {demo_api_key}' \\
+--header 'Content-Type: application/json' \\
+--data '{
+    "model": "deepseek-v4.1-flash",
+    "messages": [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "这张图片里有什么？"},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": "https://images.example.invalid/demo.jpg",
+                        "detail": "auto"
+                    }
+                }
+            ]
+        }
+    ]
+}'
+\`\`\`
+
+## 工具调用（Function Calling）
+
+下面展示如何将模型消息追加到对话历史。
+
+\`\`\`python
+messages.append(response.choices[0].message)  # 含 content / reasoning_content / tool_calls
+\`\`\`
+
+## 思考模式与 Python SDK 示例
 
 \`\`\`python
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="https://token.sensenova.cn/v1",
-    api_key="sk-your-api-key"
+    api_key="{demo_api_key}",
+    base_url="https://api.example.invalid/v1",
 )
-
 response = client.chat.completions.create(
-    model="Deepseek-4.1-flash",
+    model="deepseek-v4.1-flash",
     messages=[
-        {"role": "system", "content": "你是一个专业的代码与研发助手。"},
-        {"role": "user", "content": "用 Python 写一个带指数退避重试的 HTTP 请求函数。"}
+        {"role": "user", "content": "Explain why the sky is blue, briefly."},
     ],
     stream=False,
-    max_tokens=4096
+    reasoning_effort="high",
+    extra_body={"thinking": {"type": "enabled"}},
 )
-
 print(response.choices[0].message.content)
+print(response.choices[0].message.reasoning_content)
 \`\`\`
 
-## 二、核心参数说明
+## 请求参数总表
 
-| 参数名 | 类型 | 是否必填 | 说明 |
+| 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :--- | :--- |
-| \`model\` | string | 是 | 固定传 \`Deepseek-4.1-flash\` |
-| \`messages\` | array | 是 | 对话消息列表（支持 \`system / user / assistant / tool\`） |
-| \`stream\` | boolean | 否 | 是否开启 SSE 流式输出，默认 \`false\` |
-| \`temperature\` | number | 否 | 采样温度（\`0.0 ~ 2.0\`），代码场景建议 \`0.2\` |
-| \`tools\` | array | 否 | Agent 场景函数调用工具定义列表 |
+| model | string | 是 | 模型标识 |
+| messages | array | 是 | 对话消息 |
+| stream | boolean | 否 | 是否流式输出 |
+| max_tokens | integer | 否 | 请求中的输出长度上限 |
 
-## 三、常见错误码与排查
+### 常见错误示例
 
-| HTTP 状态码 | 常见原因 | 处理建议 |
+| 状态码 | 示例原因 | 处理建议 |
 | :--- | :--- | :--- |
-| \`400\` | 超出最大上下文窗口或 JSON 格式错误 | 精简历史上下文或校验请求体格式 |
-| \`401\` | API Key 无效或未带 \`Bearer \` 前缀 | 检查控制台 API Keys 状态并重新复制 |
-| \`403\` | 账号未开通该模型或额度已耗尽 | 联系企业管理员确认模型权限 |
-| \`429\` | 超出账号 TPM / RPM / RPS 限流 | 实施指数退避重试，或在控制台排查高消耗 Key |
-| \`500 / 503\` | 上游推理节点瞬时抖动 | 保留 \`request_id\` 并重试 |`
+| 400 | 请求格式有误 | 检查字段类型及必填参数 |
+| 401 | 鉴权失败 | 检查鉴权头 |
+| 429 | 调用过于频繁 | 稍后重试 |
+
+## Anthropic 兼容接口
+
+便于接入 Claude Code、Claude Desktop 等生态。SDK \`base_url\` 设为 \`https://api.example.invalid\`，请求地址 \`https://api.example.invalid/v1/messages\`。
+
+\`\`\`bash
+curl --location 'https://api.example.invalid/v1/messages' \\
+--header 'Content-Type: application/json' \\
+--header 'x-session-id: test-session' \\
+--header 'Authorization: Bearer {demo_api_key}' \\
+--data '{
+    "model": "deepseek-v4.1-flash",
+    "messages": [
+        {"role": "user", "content": "Explain why the sky is blue, briefly."}
+    ],
+    "thinking": {"type": "enabled"},
+    "output_config": {"effort": "max"},
+    "stream": false
+}'
+\`\`\`
+
+## Responses 兼容接口
+
+便于接入 Codex 等生态（无状态，服务端不存储会话历史）。请求地址 \`POST https://api.example.invalid/v1/responses\`。
+
+\`\`\`bash
+curl --location 'https://api.example.invalid/v1/responses' \\
+--header 'x-session-id: test-session' \\
+--header 'Content-Type: application/json' \\
+--header 'Authorization: Bearer {demo_api_key}' \\
+--data '{
+    "model": "deepseek-v4.1-flash",
+    "input": [
+        {
+            "role": "user",
+            "content": [{"type": "input_text", "text": "Explain why the sky is blue, briefly."}]
+        }
+    ],
+    "max_output_tokens": 100,
+    "temperature": 0.1,
+    "store": false,
+    "stream": true
+}'
+\`\`\``
   },
   {
     id: 'doc-glm',
     parent_id: 'folder-models',
     node_type: 'doc',
+    doc_mode: 'internal',
+    external_url: '',
     title: 'GLM-5.3',
     slug: 'glm-5-3',
     sort_order: 20,
     status: 'published',
-    updated_by: '先闽楠',
-    updated_at: '2026-12-15 11:45',
-    published_at: '2026-12-15 11:45',
-    content_md: `**GLM-5.3** 具备优秀的中文理解、长文本总结与复杂指令遵循能力，适用于企业知识问答、办公文档生成与智能体编排场景。
+    updated_by: '示例编辑员',
+    updated_at: '2026-01-10 10:00',
+    published_at: '2026-01-10 10:00',
+    content_md: `> **公开演示**：以下为 GLM-5.3 的示例请求。地址和密钥均为占位符，请勿填入真实密钥。
 
-## 一、接入地址与鉴权
+## Base URL（各协议请求地址）
 
-- **Base URL**：\`https://token.sensenova.cn/v1\`
-- **接口路径**：\`POST /v1/chat/completions\`
-- **模型标识（Model ID）**：\`GLM-5.3\`
-- **鉴权方式**：HTTP Header 携带 \`Authorization: Bearer <YOUR_API_KEY>\`
+| 兼容协议 | 请求地址 |
+| :--- | :--- |
+| OpenAI 兼容接口 | \`https://api.example.invalid/v1/chat/completions\` |
+| Anthropic 兼容接口 | \`https://api.example.invalid/v1/messages\` |
+| Responses 兼容接口（仅支持无状态接口） | \`https://api.example.invalid/v1/responses\` |
+
+## cURL 调用示例
+
+### OpenAI 兼容接口
 
 \`\`\`bash
-curl --location 'https://token.sensenova.cn/v1/chat/completions' \\
-  --header 'Content-Type: application/json' \\
-  --header 'Authorization: Bearer sk-your-api-key' \\
-  --data '{
-    "model": "GLM-5.3",
+curl --location 'https://api.example.invalid/v1/chat/completions' \\
+--header 'Content-Type: application/json' \\
+--header 'Authorization: Bearer {demo_api_key}' \\
+--data '{
+    "model": "glm-5.3",
     "messages": [
-      {"role": "user", "content": "请帮我总结这份季度经营分析报告的核心结论。"}
+        {
+            "role": "system",
+            "content": "You are a helpful assistant."
+        },
+        {
+            "role": "user",
+            "content": "你好啊."
+        }
     ],
-    "temperature": 0.6
-  }'
+    "stream": true,
+    "reasoning_effort": "high",
+    "max_tokens": 1000
+}'
 \`\`\`
 
-## 二、核心参数说明
+### Anthropic 兼容接口
 
-| 参数名 | 类型 | 是否必填 | 说明 |
-| :--- | :--- | :--- | :--- |
-| \`model\` | string | 是 | 固定传 \`GLM-5.3\` |
-| \`messages\` | array | 是 | 对话历史消息列表 |
-| \`max_tokens\` | integer | 否 | 最大输出 Token 数，默认 \`4096\` |
-| \`top_p\` | number | 否 | 核采样概率阈值（\`0.0 ~ 1.0\`） |
+\`\`\`bash
+curl --location 'https://api.example.invalid/v1/messages' \\
+--header 'X-Api-Key: {demo_api_key}' \\
+--header 'Content-Type: application/json' \\
+--data '{
+    "model": "glm-5.3",
+    "messages": [
+        {
+            "role": "user",
+            "content": "请用一句话介绍春天。"
+        }
+    ],
+    "thinking": {
+        "type": "adaptive"
+    },
+    "output_config": {
+        "effort": "max"
+    },
+    "stream": true
+}'
+\`\`\`
 
-## 三、常见错误码与排查
+### Responses 接口
 
-| HTTP 状态码 | 含义 | 处理建议 |
-| :--- | :--- | :--- |
-| \`400\` | 参数格式错误或超长上下文 | 校验请求体参数并精简输入 |
-| \`401\` | 鉴权失败 | 核对 Header 中的 Bearer Token |
-| \`403\` | 模型未开通或额度耗尽 | 联系企业管理员确认该模型权限 |
-| \`429\` | 触发限流 | 降低并发频次或开启退避重试 |`
+\`\`\`bash
+curl --location 'https://api.example.invalid/v1/responses' \\
+--header 'Content-Type: application/json' \\
+--header 'Authorization: Bearer {demo_api_key}' \\
+--data '{
+    "model": "glm-5.3",
+    "input": [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_text",
+                    "text": "hello"
+                }
+            ]
+        }
+    ],
+    "max_output_tokens": 100,
+    "temperature": 0.1,
+    "store": false,
+    "stream": true
+}'
+\`\`\`
+
+## 可选请求头说明
+
+- \`--header 'session-id: your-session-id'\`：多轮会话的场景，为提升缓存命中率，可增加这个 Header
+- \`--header 'request-id: your-request-id'\`：如有自己的 \`request_id\`，为方便排查问题，可在 Header 中将 \`request_id\` 传过来`
   },
   {
     id: 'doc-minimax-text',
     parent_id: 'folder-models',
     node_type: 'doc',
-    title: 'minimax-h3/h3-highspeed/h3-lite',
-    slug: 'minimax-h3-series',
+    doc_mode: 'external',
+    external_url: 'https://example.com/#video-generation',
+    title: 'minimax-h3/h3-highspeed/h3-lite（视频生成）',
+    slug: 'minimax-h3-video',
     sort_order: 30,
     status: 'published',
-    updated_by: '先闽楠',
-    updated_at: '2026-12-15 11:45',
-    published_at: '2026-12-15 11:45',
-    content_md: `**MiniMax H3 系列**包含标准旗舰版（\`minimax-h3\`）、极速低延迟版（\`minimax-h3-highspeed\`）与高性价比轻量版（\`minimax-h3-lite\`）。
-
-## 一、系列模型选型对照
-
-| Model ID | 定位 | 典型适用场景 |
-| :--- | :--- | :--- |
-| \`minimax-h3\` | 综合旗舰 | 复杂推理、多轮深度对话、高质量内容创作 |
-| \`minimax-h3-highspeed\` | 极速响应 | 实时交互助手、低首包延迟（TTFT）要求高的在线业务 |
-| \`minimax-h3-lite\` | 高性价比 | 分类提取、摘要清洗、大流量批量处理 |
-
-## 二、接入地址与鉴权
-
-- **Base URL**：\`https://token.sensenova.cn/v1\`
-- **接口路径**：\`POST /v1/chat/completions\`
-- **鉴权方式**：HTTP Header 携带 \`Authorization: Bearer <YOUR_API_KEY>\`
-
-\`\`\`python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="https://token.sensenova.cn/v1",
-    api_key="sk-your-api-key"
-)
-
-resp = client.chat.completions.create(
-    model="minimax-h3-highspeed",  # 可按需切换为 minimax-h3 或 minimax-h3-lite
-    messages=[{"role": "user", "content": "你好，请介绍一下你自己"}],
-    stream=True
-)
-
-for chunk in resp:
-    if chunk.choices[0].delta.content:
-        print(chunk.choices[0].delta.content, end="")
-\`\`\`
-
-## 三、常见错误码与排查
-
-| HTTP 状态码 | 含义 | 处理建议 |
-| :--- | :--- | :--- |
-| \`400\` | \`model\` 名称拼写错误或参数非法 | 确认传值为 \`minimax-h3\` / \`minimax-h3-highspeed\` / \`minimax-h3-lite\` |
-| \`401\` | 鉴权失败 | 检查 API Key 有效性 |
-| \`429\` | 触发限流 | 建议切换至 \`minimax-h3-lite\` 或配置重试策略 |`
+    updated_by: '示例编辑员',
+    updated_at: '2026-01-10 10:00',
+    published_at: '2026-01-10 10:00',
+    content_md: ''
   },
   {
     id: 'doc-minimax-image',
     parent_id: 'folder-models',
     node_type: 'doc',
-    title: 'minimax-h3-image',
+    doc_mode: 'external',
+    external_url: 'https://example.org/#image-generation',
+    title: 'minimax-h3-image（图片生成）',
     slug: 'minimax-h3-image',
     sort_order: 40,
     status: 'published',
-    updated_by: '先闽楠',
-    updated_at: '2026-12-15 11:45',
-    published_at: '2026-12-15 11:45',
-    content_md: `**minimax-h3-image** 是面向企业营销海报、创意素材与图文配图的高清图像生成模型，通过标准图像生成接口调用。
-
-## 一、接入地址与鉴权
-
-- **Base URL**：\`https://token.sensenova.cn/v1\`
-- **接口路径**：\`POST /v1/images/generations\`
-- **模型标识（Model ID）**：\`minimax-h3-image\`
-- **鉴权方式**：HTTP Header 携带 \`Authorization: Bearer <YOUR_API_KEY>\`
-
-\`\`\`bash
-curl --location 'https://token.sensenova.cn/v1/images/generations' \\
-  --header 'Content-Type: application/json' \\
-  --header 'Authorization: Bearer sk-your-api-key' \\
-  --data '{
-    "model": "minimax-h3-image",
-    "prompt": "极简科技感企业级 AI 控制台宣传主视觉，紫色与薄荷绿渐变光效，高清 4K",
-    "size": "1024x1024",
-    "n": 1
-  }'
-\`\`\`
-
-## 二、核心参数说明
-
-| 参数名 | 类型 | 是否必填 | 说明 |
-| :--- | :--- | :--- | :--- |
-| \`model\` | string | 是 | 固定传 \`minimax-h3-image\` |
-| \`prompt\` | string | 是 | 图像生成的中文或英文提示词描述 |
-| \`size\` | string | 否 | 分辨率规格，如 \`1024x1024\`、\`1280x720\` |
-| \`n\` | integer | 否 | 单次生成张数，默认 \`1\` |
-
-## 三、常见错误码与排查
-
-| HTTP 状态码 | 含义 | 处理建议 |
-| :--- | :--- | :--- |
-| \`400\` | 提示词触发内容安全审核或分辨率不支持 | 调整 \`prompt\` 描述或改用支持的 \`size\` 规格 |
-| \`401\` | 鉴权失败 | 检查 Header 中 API Key 是否有效 |
-| \`429\` | 图像并发超限 | 降低并发请求数并间隔重试 |`
+    updated_by: '示例编辑员',
+    updated_at: '2026-01-10 10:00',
+    published_at: '2026-01-10 10:00',
+    content_md: ''
   },
   {
     id: 'doc-draft-next-model',
     parent_id: 'folder-models',
     node_type: 'doc',
-    title: '【草稿】SenseNova-7.0-Pro',
-    slug: 'sensenova-7-0-pro',
+    doc_mode: 'internal',
+    external_url: '',
+    title: '【草稿】示例模型',
+    slug: 'example-model',
     sort_order: 50,
     status: 'draft',
-    updated_by: '先闽楠',
-    updated_at: '2026-12-15 11:45',
+    updated_by: '示例编辑员',
+    updated_at: '2026-01-10 10:00',
     published_at: null,
     content_md: `> 本篇模型文档目前为 **草稿状态（Draft）**，前台 \`/docs\` 不可见。在管理后台点击 **「发布（实时生效）」** 后，前台「可用模型」目录将立即展示！
 
 ## 一、接入地址与鉴权
 
-- **Base URL**：\`https://token.sensenova.cn/v1\`
+- **Base URL**：\`https://api.example.invalid/v1\`
 - **接口路径**：\`POST /v1/chat/completions\`
-- **模型标识**：\`SenseNova-7.0-Pro\`
-- **鉴权方式**：\`Authorization: Bearer <YOUR_API_KEY>\`
+- **模型标识**：\`example-model\`
+- **鉴权方式**：\`Authorization: Bearer {demo_api_key}\`
 
 \`\`\`bash
-curl https://token.sensenova.cn/v1/chat/completions \\
-  -H "Authorization: Bearer sk-your-api-key" \\
+curl https://api.example.invalid/v1/chat/completions \\
+  -H "Authorization: Bearer {demo_api_key}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"SenseNova-7.0-Pro","messages":[{"role":"user","content":"你好"}]}'
+  -d '{"model":"example-model","messages":[{"role":"user","content":"你好"}]}'
 \`\`\``
   }
 ];
