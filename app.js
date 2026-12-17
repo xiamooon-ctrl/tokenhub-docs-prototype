@@ -1,15 +1,37 @@
 (function () {
-  const STORAGE_DOCS_KEY = 'sensenova_tokenhub_public_docs_v5';
-  const STORAGE_KEYS_KEY = 'sensenova_tokenhub_public_keys_v1';
+  const STORAGE_DOCS_KEY = 'sensenova_tokenhub_docs_v5';
+  const STORAGE_KEYS_KEY = 'sensenova_tokenhub_keys_v1';
+  const STORAGE_NOTICE_KEY = 'sensenova_tokenhub_login_notice_v1';
+  const STORAGE_UPDATES_KEY = 'sensenova_tokenhub_updates_v1';
+  const DEFAULT_UPDATES = [
+    {
+      id: 'release-deepseek', title: 'DeepSeek-V4.1-Flash 正式上线',
+      content: '新模型支持 1M 上下文与 Agent 工具调用。可在 API 文档中查看接入方式、请求参数和调用示例。',
+      targetId: 'doc-deepseek', status: 'published', publishedAt: '2026-10-26 11:35', updatedAt: '2026-10-26 11:35'
+    },
+    {
+      id: 'release-glm', title: '新增 GLM-5.3 接入说明',
+      content: 'GLM-5.3 的接口地址、鉴权方式和多轮对话示例已整理到 API 文档中。',
+      targetId: 'doc-glm', status: 'published', publishedAt: '2026-10-10 10:00', updatedAt: '2026-10-10 10:00'
+    }
+  ];
+  const DISMISSED_NOTICE_KEY = 'sensenova_tokenhub_dismissed_notice_v1';
+  const DEFAULT_NOTICE = {
+    enabled: true,
+    message: 'DeepSeek-V4.1-Flash 已正式上线 TokenHub，支持 1M 上下文与 Agent 工具调用，欢迎体验！',
+    targetId: 'doc-deepseek',
+    revision: 'default'
+  };
   const initialTitle = document.title;
   // Both consoles share one static docs entry, independent of console query parameters.
   const docsEntryUrl = new URL('#/docs', window.location.href);
   docsEntryUrl.search = '';
-  const docPrefix = docsEntryUrl.hash + '/';
-  const isDocsEntry = window.location.hash === docsEntryUrl.hash || window.location.hash.startsWith(docPrefix);
-  const publicDocUrl = slug => docsEntryUrl.href + '/' + encodeURIComponent(slug);
-  // Local simulation only. No real credentials are stored or sent.
-  const demoCode = 'demo-' + window.crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
+  const loginEntryUrl = new URL('#/login', docsEntryUrl);
+  const opsHash = '#/ops/api-docs';
+  const updatesAdminHash = '#/ops/updates';
+  const updatesUrl = new URL('#/updates', docsEntryUrl);
+  const publicUpdateUrl = (item) => updatesUrl.href + '/' + encodeURIComponent(item.id);
+  const publicDocUrl = (doc) => docsEntryUrl.href + '/' + encodeURIComponent(doc.slug);
 
   const LOGO_SVG = `
     <svg class="brand-logo" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -22,6 +44,8 @@
   `;
 
   const ICONS = {
+    announce: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 8H5a3 3 0 0 0-3 3v1a3 3 0 0 0 3 3h4l10 4V4L9 8Zm0 0v7M5 15l2 6h3l-2-6M22 10v3"/></svg>`,
+    eye: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>`,
     key: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>`,
     chart: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
     scroll: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>`,
@@ -53,7 +77,10 @@
   function saveStorage(key, val) {
     try {
       localStorage.setItem(key, JSON.stringify(val));
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   function nowStr() {
@@ -344,28 +371,19 @@
 
   // ==================== APP STATE ====================
   const state = {
-    view: isDocsEntry ? 'docs' : 'console',
+    view: 'console',
     consoleTab: 'keys', // 'keys' | 'usage' | 'details'
     apiKeys: loadStorage(STORAGE_KEYS_KEY, window.INITIAL_API_KEYS),
     docs: loadStorage(STORAGE_DOCS_KEY, window.INITIAL_DOC_NODES),
+    notice: loadStorage(STORAGE_NOTICE_KEY, DEFAULT_NOTICE),
+    opsSection: 'docs',
+    updates: loadStorage(STORAGE_UPDATES_KEY, DEFAULT_UPDATES),
     activeDocId: null, // renderDocsView selects the first published internal document.
     activeAdminId: 'doc-deepseek',
     expandedFolders: new Set(['folder-models']),
     searchQuery: '',
-    adminAuth: null, // null | { username, name, role, allowed: boolean }
-    loginError: '',
     modal: null
   };
-
-  if (window.location.hash.startsWith(docPrefix)) {
-    const requestedDoc = getPublishedDocsOrdered().find(d =>
-      d.doc_mode !== 'external' && docPrefix + encodeURIComponent(d.slug) === window.location.hash
-    );
-    if (requestedDoc) {
-      state.activeDocId = requestedDoc.id;
-      state.expandedFolders.add(requestedDoc.parent_id);
-    }
-  }
 
   function getFolders() {
     return state.docs
@@ -424,6 +442,37 @@
   }
 
   // ==================== NAVIGATION HELPERS ====================
+  function setRoute(hash) {
+    if (window.location.hash === hash) return;
+    history.replaceState(null, '', window.location.href.split('#')[0] + hash);
+  }
+
+  function renderRoute() {
+    const hash = window.location.hash;
+    document.querySelector('.notice-drawer[open]')?.close();
+    state.modal = null;
+    if (hash === loginEntryUrl.hash) {
+      state.view = 'login';
+      render();
+    } else if (hash === opsHash || hash === updatesAdminHash) {
+      const section = hash === updatesAdminHash ? 'updates' : 'docs';
+      if (state.view === 'admin') showOpsSection(section);
+      else openAdmin(null, section);
+    } else if (hash === updatesUrl.hash || hash.startsWith(updatesUrl.hash + '/')) {
+      state.view = 'updates';
+      render();
+      window.scrollTo(0, 0);
+    } else if (hash === docsEntryUrl.hash || hash.startsWith(docsEntryUrl.hash + '/')) {
+      const requested = getPublishedDocsOrdered().find((doc) =>
+        doc.doc_mode !== 'external' && hash === docsEntryUrl.hash + '/' + encodeURIComponent(doc.slug)
+      );
+      state.activeDocId = null;
+      openDocs(requested?.id);
+    } else {
+      openConsole();
+    }
+  }
+
   function openDocs(docId) {
     state.view = 'docs';
     state.searchQuery = '';
@@ -433,11 +482,16 @@
     } else if (!publishedInternal.some((d) => d.id === state.activeDocId)) {
       state.activeDocId = publishedInternal[0] ? publishedInternal[0].id : null;
     }
+    const active = publishedInternal.find((doc) => doc.id === state.activeDocId);
+    if (active?.parent_id) state.expandedFolders.add(active.parent_id);
+    setRoute(active && docId === active.id ? new URL(publicDocUrl(active)).hash : docsEntryUrl.hash);
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  function openAdmin(nodeId) {
+  function openAdmin(nodeId, section = 'docs') {
+    state.opsSection = section;
+    setRoute(section === 'updates' ? updatesAdminHash : opsHash);
     state.view = 'admin';
     if (nodeId && state.docs.some((d) => d.id === nodeId)) {
       state.activeAdminId = nodeId;
@@ -449,18 +503,424 @@
   }
 
   function openConsole(tab = 'keys') {
-    if (isDocsEntry && window.location.hash) {
-      history.replaceState(null, '', window.location.href.split('#')[0]);
-    }
+    setRoute('');
     state.view = 'console';
     state.consoleTab = tab;
     render();
   }
 
-  // ==================== RENDER: CONSOLE ====================
-  function renderConsoleTopbar() {
+  // ==================== LOGIN PREVIEW & UPDATE NOTICE ====================
+  function noticeUrl(doc) {
+    if (!doc || doc.status !== 'published') return '';
+    if (doc.kind === 'update') return publicUpdateUrl(doc);
+    if (doc.doc_mode !== 'external') return publicDocUrl(doc);
+    try {
+      const url = new URL(doc.external_url);
+      return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function noticeTargets() {
+    return getPublishedDocsOrdered().filter(noticeUrl)
+      .concat(publishedUpdates().map(item => ({ ...item, kind: 'update' })));
+  }
+
+  function renderLoginPreview() {
     return `
-      <header class="topbar">
+      <main class="login-preview">
+        <div id="login-notice" aria-live="polite"></div>
+        <section class="login-stage">
+          <div class="login-card">
+            <div class="brand-wrap">
+              ${LOGO_SVG}
+              <div class="brand-text">
+                <span class="brand-title">日日新</span>
+                <span class="brand-sub">sensenova</span>
+              </div>
+            </div>
+            <h1>登录 TokenHub</h1>
+            <p class="login-subtitle">企业控制台 · 登录页演示</p>
+            <div class="login-example">
+              <div class="login-field"><span>企业账号</span><div>demo@example.com</div></div>
+              <div class="login-field"><span>密码</span><div aria-label="演示密码">••••••••••••</div></div>
+              <button class="btn-primary" id="demo-signin">登录（演示）</button>
+            </div>
+            <nav class="login-quick-links">
+              <a class="login-docs-link" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer">
+                ${ICONS.book} 查看 API 文档 ${ICONS.ext}
+              </a>
+              <a class="login-docs-link" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">更新日志 ${ICONS.ext}</a>
+            </nav>
+          </div>
+        </section>
+      </main>
+    `;
+  }
+
+  // Dismissal belongs to one browser tab, never to the shared configuration.
+  let dismissedRevision;
+  try { dismissedRevision = sessionStorage.getItem(DISMISSED_NOTICE_KEY); } catch {}
+
+  function updateLoginBanner() {
+    const region = document.getElementById('login-notice');
+    if (!region) return;
+    const notice = state.notice;
+    const doc = noticeTargets().find((item) => item.id === notice?.targetId);
+    const url = noticeUrl(doc);
+    if (!notice?.enabled || !notice.message?.trim() || dismissedRevision === notice.revision || !url) {
+      region.replaceChildren();
+      return;
+    }
+    region.innerHTML = `
+      <aside class="login-banner" aria-label="更新通知">
+        <div class="notice-message">${ICONS.announce}<span>${escHtml(notice.message)}</span></div>
+        <a class="notice-details" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">
+          点击查看详情 ${ICONS.ext}
+        </a>
+        <button class="notice-close" aria-label="关闭本次通知" title="关闭本次通知">×</button>
+      </aside>
+    `;
+    region.querySelector('.notice-close').onclick = () => {
+      dismissedRevision = notice.revision;
+      try { sessionStorage.setItem(DISMISSED_NOTICE_KEY, dismissedRevision); } catch {}
+      region.replaceChildren();
+    };
+  }
+
+  // Keep the editor mounted so opening, cancelling or saving never resets a draft.
+  function openNoticeSettings() {
+    const config = state.notice;
+    const targets = noticeTargets();
+    const dialog = document.createElement('dialog');
+    dialog.className = 'notice-drawer';
+    dialog.setAttribute('aria-labelledby', 'notice-settings-title');
+    dialog.innerHTML = `
+      <form class="notice-form">
+        <header class="notice-form-head">
+          <h2 id="notice-settings-title">顶部更新通知配置</h2>
+          <button type="button" class="notice-close" aria-label="关闭配置" data-cancel>×</button>
+        </header>
+        <div class="notice-form-body">
+          <label class="notice-toggle-row">
+            <span>登录页展示通知</span>
+            <input type="checkbox" id="notice-enabled" role="switch" ${config.enabled ? 'checked' : ''}>
+          </label>
+          <div class="field-group">
+            <label for="notice-message">通知文案</label>
+            <textarea class="field-input" id="notice-message" placeholder="输入模型上线或产品更新信息" rows="4">${escHtml(config.message)}</textarea>
+          </div>
+          <div class="field-group">
+            <label for="notice-target">跳转目标</label>
+            <select class="field-input" id="notice-target">
+              <option value="">${targets.length ? '请选择文档、外链或更新日志' : '暂无已发布内容'}</option>
+              ${targets.map(doc => `
+                <option value="${escHtml(doc.id)}" ${doc.id === config.targetId ? 'selected' : ''}>
+                  ${escHtml(doc.title)}${doc.kind === 'update' ? '（更新日志）' : doc.doc_mode === 'external' ? '（外链 ↗）' : ''}
+                </option>
+              `).join('')}
+            </select>
+            <p class="notice-hint" id="notice-target-hint"></p>
+          </div>
+          <section class="notice-preview-section">
+            <h3>横幅预览</h3>
+            <div class="notice-mini-banner">
+              <div class="notice-message">${ICONS.announce}<span></span></div>
+              <a class="notice-details" target="_blank" rel="noopener noreferrer">点击查看详情 ${ICONS.ext}</a>
+            </div>
+            <p class="notice-hint" id="notice-preview-hint"></p>
+          </section>
+          <p class="notice-error" role="alert"></p>
+        </div>
+        <footer class="notice-form-foot">
+          <button type="button" class="btn-outline" data-cancel>取消</button>
+          <button type="submit" class="btn-primary">保存并生效</button>
+        </footer>
+      </form>
+    `;
+    document.body.appendChild(dialog);
+    const form = dialog.querySelector('form');
+    const enabled = form.querySelector('#notice-enabled');
+    const message = form.querySelector('#notice-message');
+    const target = form.querySelector('#notice-target');
+    const error = form.querySelector('.notice-error');
+    const targetHint = form.querySelector('#notice-target-hint');
+    const details = form.querySelector('.notice-details');
+    const selectedDoc = () => targets.find((item) => item.id === target.value);
+    function preview() {
+      error.textContent = '';
+      const doc = selectedDoc();
+      targetHint.textContent = !doc
+        ? (targets.length ? '请选择有效目标。草稿和已下线的内容不会出现在列表中。' : '请先发布文档或更新日志。')
+        : doc.doc_mode === 'external'
+          ? '在新标签页打开外链，阅读权限由目标网站决定。'
+          : `在新标签页免登录查看${doc.kind === 'update' ? '更新日志' : '文档'}。目标下线或删除后，横幅自动隐藏。`;
+      if (doc) details.href = noticeUrl(doc);
+      else details.removeAttribute('href');
+      form.querySelector('.notice-message span').textContent = message.value.trim() || '输入通知文案后在此预览';
+      form.querySelector('#notice-preview-hint').textContent = !enabled.checked
+        ? '保存后，登录页将隐藏这条通知。'
+        : doc && message.value.trim() ? '保存后，登录页将实时显示这条通知。' : '填写文案并选定跳转目标后即可开启通知。';
+    }
+    form.oninput = preview;
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const text = message.value.trim();
+      if (enabled.checked && !text) {
+        error.textContent = '开启通知前，请填写通知文案。';
+        message.focus();
+        return;
+      }
+      if (enabled.checked && !selectedDoc()) {
+        error.textContent = '开启通知前，请选择已发布的文档、外链或更新日志。';
+        target.focus();
+        return;
+      }
+      const unchanged = config.enabled === enabled.checked && config.message === text && config.targetId === target.value;
+      const next = {
+        enabled: enabled.checked,
+        message: text,
+        targetId: target.value,
+        revision: unchanged ? config.revision : String(Date.now())
+      };
+      if (!saveStorage(STORAGE_NOTICE_KEY, next)) {
+        error.textContent = '保存失败，请检查浏览器是否允许本地存储。';
+        return;
+      }
+      state.notice = next;
+      dialog.close();
+      showToast(next.enabled ? '更新通知已保存，登录页已同步' : '已关闭登录页更新通知');
+    };
+    dialog.querySelectorAll('[data-cancel]').forEach((btn) => btn.onclick = () => dialog.close());
+    dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };
+    dialog.onclose = () => dialog.remove();
+    preview();
+    dialog.showModal();
+  }
+
+  // ==================== PRODUCT UPDATES ====================
+  function publishedUpdates() {
+    return state.updates.filter(item => item.status === 'published')
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  }
+
+  function renderUpdatesView() {
+    const hash = window.location.hash;
+    const single = hash !== updatesUrl.hash;
+    const entries = publishedUpdates().filter(item => !single || new URL(publicUpdateUrl(item)).hash === hash);
+    const docs = getPublishedDocsOrdered();
+    return `
+      ${renderConsoleTopbar()}
+      <main class="updates-reader">
+        ${single ? `<a href="${escHtml(updatesUrl.href)}">← 全部更新日志</a>` : '<h1>更新日志</h1>'}
+        ${entries.map(item => {
+          const doc = docs.find(entry => entry.id === item.targetId);
+          const href = noticeUrl(doc);
+          return `
+            <article>
+              <time>${escHtml(item.publishedAt.slice(0, 10))}</time>
+              <h2><a href="${escHtml(publicUpdateUrl(item))}">${escHtml(item.title)}</a></h2>
+              <p>${escHtml(item.content)}</p>
+              ${href ? `<a class="update-related" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer">
+                ${ICONS.book} ${escHtml(doc.title)} ${ICONS.ext}
+              </a>` : ''}
+            </article>`;
+        }).join('') || `<p class="updates-empty">${single ? '这条更新日志已下线或不存在。' : '暂无已发布的更新日志。'}</p>`}
+      </main>`;
+  }
+
+  function renderUpdatesAdmin() {
+    return `
+      <div class="ops-heading">
+        <div>
+          <h1>更新日志</h1>
+          <p>发布产品更新，可关联 API 文档并配置为登录页通知。</p>
+        </div>
+        <div class="ops-actions">
+          <a class="btn-outline" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">查看前台日志 ${ICONS.ext}</a>
+          <button id="update-notice" class="btn-outline ops-notice">${ICONS.announce}更新通知配置</button>
+          <button id="new-update" class="btn-primary">${ICONS.plus}新建日志</button>
+        </div>
+      </div>
+      <div class="updates-card">
+        <div class="updates-filters">
+          <div id="updates-status" role="group" aria-label="更新日志状态">
+            <button data-status="all" aria-pressed="true">全部</button>
+            <button data-status="published" aria-pressed="false">已发布</button>
+            <button data-status="draft" aria-pressed="false">草稿</button>
+          </div>
+          <label class="updates-search">${ICONS.search}<input type="search" id="updates-query" placeholder="搜索日志标题或内容" aria-label="搜索日志标题或内容"></label>
+        </div>
+        <div class="updates-table-scroll">
+          <table class="updates-table">
+            <thead><tr><th>日志标题</th><th>关联文档</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
+            <tbody id="updates-rows"></tbody>
+          </table>
+        </div>
+        <div id="updates-total" aria-live="polite"></div>
+      </div>`;
+  }
+
+  function refreshUpdateRows() {
+    const status = document.querySelector('#updates-status [aria-pressed="true"]').dataset.status;
+    const query = document.getElementById('updates-query').value.trim().toLowerCase();
+    const entries = state.updates.filter(item =>
+      (status === 'all' || item.status === status) &&
+      (!query || [item.title, item.content].some(text => text.toLowerCase().includes(query)))
+    );
+    const docs = getPublishedDocsOrdered();
+    document.getElementById('updates-rows').innerHTML = entries.map(item => {
+      const doc = docs.find(entry => entry.id === item.targetId);
+      const url = noticeUrl(doc);
+      const live = item.status === 'published';
+      return `
+        <tr data-update-id="${escHtml(item.id)}">
+          <td>
+            <strong title="${escHtml(item.title)}">${live
+              ? `<a href="${escHtml(publicUpdateUrl(item))}" target="_blank" rel="noopener noreferrer">${escHtml(item.title)}</a>`
+              : escHtml(item.title)}</strong>
+            <small>${escHtml(item.content)}</small>
+          </td>
+          <td>${url ? `<a href="${escHtml(url)}" title="${escHtml(doc.title)}" target="_blank" rel="noopener noreferrer">${escHtml(doc.title)} ${ICONS.ext}</a>` : (item.targetId ? '文档已失效' : '—')}</td>
+          <td><span class="update-status ${live ? 'live' : ''}">${live ? '已发布' : '草稿'}</span></td>
+          <td>${escHtml(item.updatedAt)}</td>
+          <td>
+            <button data-action="edit">编辑</button>
+            <button data-action="toggle">${live ? '下线' : '发布'}</button>
+            <button data-action="delete">删除</button>
+          </td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="5" class="updates-empty">${query || status !== 'all' ? '没有匹配的更新日志' : '暂无更新日志，点击「新建日志」添加第一条。'}</td></tr>`;
+    document.getElementById('updates-total').textContent = `共 ${entries.length} 条`;
+  }
+
+  function saveUpdate(item, remove = false, resetFilters = false) {
+    const next = state.updates.filter(entry => entry.id !== item.id);
+    if (!remove) {
+      const now = nowStr();
+      next.unshift({ ...item, updatedAt: now, publishedAt: item.status === 'published' ? item.publishedAt || now : '' });
+    }
+    if (!saveStorage(STORAGE_UPDATES_KEY, next)) return false;
+    state.updates = next;
+    if (resetFilters) {
+      document.getElementById('updates-query').value = '';
+      setUpdateFilter('all');
+    }
+    refreshUpdateRows();
+    showToast(remove ? '更新日志已删除' : item.status === 'published' ? '更新日志已发布' : '更新日志已保存为草稿');
+    return true;
+  }
+
+  function openUpdateForm(item) {
+    const dialog = document.createElement('dialog');
+    const published = item?.status === 'published';
+    const docs = getPublishedDocsOrdered().filter(noticeUrl);
+    dialog.className = 'notice-drawer update-drawer';
+    dialog.setAttribute('aria-labelledby', 'update-form-title');
+    dialog.innerHTML = `
+      <form class="notice-form">
+        <header class="notice-form-head">
+          <h2 id="update-form-title">${item ? '编辑' : '新建'}日志</h2>
+          <button type="button" class="notice-close" aria-label="关闭编辑" data-cancel>×</button>
+        </header>
+        <div class="notice-form-body">
+          <div class="field-group">
+            <label for="update-title">日志标题</label>
+            <input id="update-title" name="title" class="field-input" placeholder="输入更新标题" value="${escHtml(item?.title)}" required>
+          </div>
+          <div class="field-group">
+            <label for="update-content">更新内容</label>
+            <textarea id="update-content" name="content" class="field-input" placeholder="说明本次更新的内容和影响" required>${escHtml(item?.content)}</textarea>
+          </div>
+          <div class="field-group">
+            <label for="update-doc">关联 API 文档（选填）</label>
+            <select id="update-doc" name="doc" class="field-input">
+              <option value="">不关联文档</option>
+              ${docs.map(doc => `<option value="${escHtml(doc.id)}" ${doc.id === item?.targetId ? 'selected' : ''}>${escHtml(doc.title)}${doc.doc_mode === 'external' ? '（外链）' : ''}</option>`).join('')}
+            </select>
+            <p class="notice-hint">${item?.targetId && !docs.some(doc => doc.id === item.targetId) ? '原关联文档已下线或删除，请重新选择。' : '关联后，读者可在日志末尾直接打开文档。'}</p>
+          </div>
+          <p class="notice-error" role="alert"></p>
+        </div>
+        <footer class="notice-form-foot">
+          <button type="button" class="btn-outline" data-cancel>取消</button>
+          ${published ? '' : '<button type="submit" class="btn-outline" value="draft">保存草稿</button>'}
+          <button type="submit" class="btn-primary" value="published">${published ? '更新发布' : '发布日志'}</button>
+        </footer>
+      </form>`;
+    document.body.appendChild(dialog);
+    const form = dialog.querySelector('form');
+    dialog.querySelectorAll('[data-cancel]').forEach(btn => btn.onclick = () => dialog.close());
+    dialog.onclose = () => dialog.remove();
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const error = form.querySelector('.notice-error');
+      const fields = new FormData(form);
+      const title = fields.get('title').trim();
+      const content = fields.get('content').trim();
+      if (!title || !content) {
+        error.textContent = '请填写日志标题和更新内容。';
+        return;
+      }
+      if (item && !state.updates.includes(item)) {
+        error.textContent = '日志已在其他页面变更，请重新打开后编辑。';
+        return;
+      }
+      const next = {
+        ...item, id: item?.id || 'release-' + Date.now(), title, content,
+        targetId: fields.get('doc'), status: event.submitter?.value || (published ? 'published' : 'draft')
+      };
+      if (!saveUpdate(next, false, true)) {
+        error.textContent = '保存失败，请检查浏览器是否允许本地存储。';
+        return;
+      }
+      dialog.close();
+    };
+    dialog.showModal();
+  }
+
+  function setUpdateFilter(status) {
+    document.querySelectorAll('#updates-status button').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.status === status));
+    });
+  }
+
+  function bindUpdatesAdmin() {
+    document.getElementById('new-update').onclick = () => openUpdateForm();
+    document.getElementById('update-notice').onclick = openNoticeSettings;
+    document.getElementById('updates-query').oninput = refreshUpdateRows;
+    document.querySelectorAll('#updates-status button').forEach(button => button.onclick = () => {
+      setUpdateFilter(button.dataset.status);
+      refreshUpdateRows();
+    });
+    document.getElementById('updates-rows').onclick = event => {
+      const button = event.target.closest('[data-action]');
+      if (!button) return;
+      const item = state.updates.find(entry => entry.id === button.closest('tr').dataset.updateId);
+      if (!item) return;
+      if (button.dataset.action === 'edit') return openUpdateForm(item);
+      const remove = button.dataset.action === 'delete';
+      const live = item.status === 'published';
+      const warning = live && state.notice.enabled && state.notice.targetId === item.id ? '登录页对应通知将同时隐藏。' : '';
+      if ((remove || live) && !window.confirm(`确认${remove ? '删除' : '下线'}「${item.title}」？${warning}`)) return;
+      if (!saveUpdate({ ...item, status: live ? 'draft' : 'published' }, remove)) {
+        showToast('保存失败，请检查浏览器本地存储');
+      }
+    };
+    refreshUpdateRows();
+  }
+
+  // ==================== RENDER: CONSOLE ====================
+  function renderConsoleTopbar(searchDropdown = '') {
+    const reading = state.view === 'docs' || state.view === 'updates';
+    const nav = `
+      <nav class="read-nav" aria-label="企业控制台公开内容">
+        <a href="${escHtml(docsEntryUrl.href)}" ${state.view === 'docs' ? 'aria-current="page"' : ''}>API 文档</a>
+        <a href="${escHtml(updatesUrl.href)}" ${state.view === 'updates' ? 'aria-current="page"' : ''}>更新日志</a>
+      </nav>`;
+    return `
+      <header class="topbar ${reading ? 'reading-bar' : 'console-bar'}">
         <div class="topbar-left">
           <div class="brand-wrap" id="brand-home">
             ${LOGO_SVG}
@@ -470,15 +930,32 @@
             </div>
           </div>
           <span class="context-pill">企业控制台</span>
+          ${reading ? nav : ''}
         </div>
+        ${state.view === 'docs' ? `
+        <div class="topbar-center">
+          <div class="search-box">
+            <span class="search-icon">${ICONS.search}</span>
+            <input type="text" class="search-input" id="docs-search-input" placeholder="搜索模型、参数、错误码（如 Deepseek、429）..." value="${escHtml(state.searchQuery)}" />
+            ${searchDropdown}
+          </div>
+        </div>
+        ` : ''}
         <div class="topbar-right">
-          <a class="nav-doc-btn" id="topbar-open-docs" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer" title="新标签页打开正式 API 文档站">
+          ${reading ? `
+          <button class="btn-outline btn-sm" id="btn-back-console">返回控制台</button>
+          ` : `
+          <button class="btn-outline btn-sm" id="btn-to-admin">${ICONS.settings}<span>运营后台（演示）</span></button>
+          <a class="btn-outline btn-sm preview-login-link" id="topbar-preview-login" href="${escHtml(loginEntryUrl.href)}" target="_blank" rel="noopener noreferrer">${ICONS.eye}预览登录页</a>
+          <a class="nav-doc-btn" id="topbar-open-docs" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer" title="新标签页打开 API 文档">
             ${ICONS.book}
             <span>API 文档</span>
             ${ICONS.ext}
           </a>
+          <a class="nav-doc-btn" id="topbar-open-updates" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">更新日志 ${ICONS.ext}</a>
           <span class="lang-pill">${ICONS.globe} 中</span>
-          <span class="avatar-circle" title="演示账号">D</span>
+          <span class="avatar-circle" title="企业账号">X</span>
+          `}
         </div>
       </header>
     `;
@@ -502,7 +979,7 @@
     return `
       <div class="page-tabs">
         <div class="page-tab active">API Keys</div>
-        <div class="page-tab" onclick="alert('演示原型聚焦 API 文档中心闭环，模型调用限制保持原控制台结构')">模型调用限制</div>
+        <div class="page-tab" onclick="alert('模型调用限制仅作导航展示')">模型调用限制</div>
       </div>
 
       <div class="page-header-row">
@@ -741,35 +1218,13 @@
     } else {
       centerHtml = `
         <div class="doc-article-card" style="text-align:center;padding:60px 24px;color:#62748e;">
-          暂无已发布的站内文档，请前往文档管理后台发布文档。
+          暂无已发布的站内文档。
         </div>
       `;
     }
 
     return `
-      <header class="topbar">
-        <div class="topbar-left">
-          <div class="brand-wrap" id="docs-brand">
-            ${LOGO_SVG}
-            <div class="brand-text">
-              <span class="brand-title">日日新</span>
-              <span class="brand-sub">sensenova</span>
-            </div>
-          </div>
-          <span class="context-pill">API 文档</span>
-        </div>
-        <div class="topbar-center">
-          <div class="search-box">
-            <span class="search-icon">${ICONS.search}</span>
-            <input type="text" class="search-input" id="docs-search-input" placeholder="搜索模型、参数、错误码（如 Deepseek、429）..." value="${escHtml(state.searchQuery)}" />
-            ${searchDropdown}
-          </div>
-        </div>
-        <div class="topbar-right">
-          <button class="btn-outline" id="btn-to-admin">${ICONS.settings}<span>文档管理后台（演示）</span></button>
-          <button class="btn-primary btn-sm" id="btn-back-console" style="height:34px;border-radius:9999px;padding:0 16px;">返回控制台</button>
-        </div>
-      </header>
+      ${renderConsoleTopbar(searchDropdown)}
       <div class="docs-shell">
         <aside class="docs-sidebar">${foldersHtml}</aside>
         <main class="docs-center">${centerHtml}</main>
@@ -778,79 +1233,46 @@
     `;
   }
 
-  // ==================== RENDER: ADMIN CMS (/docs-admin) ====================
-  function renderAdminAuthGate() {
-    const isDenied = state.adminAuth && !state.adminAuth.allowed;
-    return `
-      <header class="topbar">
-        <div class="topbar-left">
-          <div class="brand-wrap">
-            ${LOGO_SVG}
-            <div class="brand-text">
-              <span class="brand-title">日日新</span>
-              <span class="brand-sub">sensenova</span>
-            </div>
-          </div>
-          <span class="context-pill mint">文档管理后台</span>
-        </div>
-        <div class="topbar-right">
-          <button class="nav-doc-btn" id="btn-admin-to-docs">${ICONS.book}<span>查看前台文档 (/docs)</span>${ICONS.ext}</button>
-          <button class="btn-outline" id="btn-admin-to-console">返回控制台</button>
-        </div>
-      </header>
-      <div class="auth-gate-shell">
-        <div class="auth-gate-card">
-          ${
-            isDenied
-              ? `
-                <div style="width:44px;height:44px;border-radius:12px;background:rgba(231,0,11,0.1);color:#e7000b;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;margin-bottom:14px;">403</div>
-                <h2 style="font-size:19px;font-weight:800;color:#0f172b;margin-bottom:6px;">无文档管理后台编辑权限</h2>
-                <p style="font-size:13px;color:#62748e;line-height:1.65;margin-bottom:20px;">
-                  账号 <strong>${escHtml(state.adminAuth.username)}</strong>（${escHtml(state.adminAuth.name)}）登录验证通过，但<strong>不在文档编辑白名单中</strong>，仅可浏览公开 API 文档站。如需维护权限，请联系管理员加入白名单。
-                </p>
-                <div style="display:flex;gap:10px;">
-                  <button class="btn-primary" id="btn-switch-sso" style="flex:1;height:38px;border-radius:10px;">切换账号重新登录</button>
-                  <button class="btn-outline" id="btn-denied-to-docs" style="height:38px;">前往前台文档</button>
-                </div>
-              `
-              : `
-                <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;background:var(--primary-soft);color:var(--primary);font-size:11.5px;font-weight:600;margin-bottom:12px;">演示账号登录 · 白名单权限校验</div>
-                <h2 style="font-size:20px;font-weight:800;color:#0f172b;margin-bottom:6px;">登录 TokenHub 文档管理后台</h2>
-                <p style="font-size:13px;color:#62748e;line-height:1.6;margin-bottom:18px;">
-                  仅供原型演示。请用下方按钮填入模拟账号，请勿输入真实账号或密码。编辑内容仅保存在当前浏览器。
-                </p>
-                <div class="field-group" style="margin-bottom:12px;">
-                  <label>登录账号</label>
-                  <input class="field-input" id="login-username" placeholder="请输入账号，如 demo_editor" autocomplete="off" />
-                </div>
-                <div class="field-group" style="margin-bottom:14px;">
-                  <label>密码</label>
-                  <input class="field-input" id="login-password" type="password" autocomplete="off" placeholder="使用下方按钮填入演示密码" />
-                </div>
-                ${
-                  state.loginError
-                    ? `<div style="font-size:12.5px;color:#e7000b;background:rgba(231,0,11,0.06);border:1px solid rgba(231,0,11,0.2);padding:8px 12px;border-radius:8px;margin-bottom:12px;">${escHtml(state.loginError)}</div>`
-                    : ''
-                }
-                <button class="btn-primary" id="btn-login-submit" style="width:100%;height:38px;border-radius:10px;margin-bottom:16px;">登录管理后台</button>
-                <div style="border-top:1px solid #f1f5f9;padding-top:14px;">
-                  <div style="font-size:11.5px;color:#90a1b9;margin-bottom:8px;">演示账号快捷填入：</div>
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="btn-outline btn-sm" id="btn-fill-whitelist" type="button">填入白名单账号（示例编辑员）</button>
-                    <button class="btn-outline btn-sm" id="btn-fill-normal" type="button">填入非白名单账号（测试 403）</button>
-                  </div>
-                </div>
-              `
-          }
-        </div>
-      </div>
-    `;
+  // ==================== TOKENHUB OPERATIONS: API DOCUMENTS ====================
+  // The prototype represents a signed-in operator with API document menu access.
+  const OPERATIONS_EDITOR = '运营管理员';
+
+  // Keep the document editor mounted so a menu switch leaves unsaved inputs intact.
+  function showOpsSection(section) {
+    state.opsSection = section;
+    setRoute(section === 'updates' ? updatesAdminHash : opsHash);
+    document.querySelectorAll('.ops-menu [aria-controls]').forEach((item) => {
+      const id = item.getAttribute('aria-controls');
+      const active = id === 'ops-' + section;
+      document.getElementById(id).hidden = !active;
+      item.classList.toggle('active', active);
+      if (active) {
+        item.setAttribute('aria-current', 'page');
+        document.getElementById('ops-current').textContent = item.title;
+        document.title = item.title + ' · TokenHub 运营后台';
+      } else {
+        item.removeAttribute('aria-current');
+      }
+    });
   }
 
+  const compactOpsScreen = window.matchMedia('(max-width: 1120px)');
+  let opsCollapsed = compactOpsScreen.matches;
+
+  function setOpsCollapsed(collapsed) {
+    opsCollapsed = collapsed;
+    const button = document.getElementById('ops-collapse');
+    if (!button) return;
+    document.querySelector('.ops-shell').classList.toggle('ops-collapsed', collapsed);
+    document.querySelector('.ops-main').inert = !collapsed && compactOpsScreen.matches;
+    button.title = collapsed ? '展开菜单' : '收起菜单';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-expanded', String(!collapsed));
+  }
+
+  compactOpsScreen.onchange = (event) => setOpsCollapsed(event.matches);
+
   function renderAdminView() {
-    if (!state.adminAuth || !state.adminAuth.allowed) {
-      return renderAdminAuthGate();
-    }
     const activeNode = state.docs.find((d) => d.id === state.activeAdminId) || state.docs.find((d) => d.node_type === 'doc') || null;
     if (activeNode) state.activeAdminId = activeNode.id;
 
@@ -871,7 +1293,7 @@
                 <button class="icon-mini-btn danger" title="删除目录" data-del-node="${f.id}">${ICONS.trash}</button>
               </div>
             </div>
-            <div style="padding-left:16px;">
+            <div class="admin-children">
               ${children
                 .map(
                   (d) => `
@@ -879,10 +1301,10 @@
                     <div class="admin-node-left">
                       <span class="drag-handle" title="长按拖动排序或跨目录移动">⋮⋮</span>
                       <span style="color:${d.doc_mode === 'external' ? '#6948e2' : '#90a1b9'};">${d.doc_mode === 'external' ? ICONS.ext : ICONS.file}</span>
-                      <span class="admin-node-name">${escHtml(d.title)}</span>
+                      <span class="admin-node-name" title="${escHtml(d.title)}">${escHtml(d.title)}</span>
                     </div>
                     <div class="admin-node-actions">
-                      ${d.doc_mode === 'external' ? `<span class="status-badge" style="background:rgba(105,72,226,0.1);color:#6948e2;">外链</span>` : ''}
+                      ${d.doc_mode === 'external' ? `<span class="status-badge external">外链</span>` : ''}
                       <span class="status-badge ${d.status}">${d.status === 'published' ? '已发布' : '草稿'}</span>
                       <button class="icon-mini-btn danger" title="删除文档" data-del-node="${d.id}">${ICONS.trash}</button>
                     </div>
@@ -907,7 +1329,7 @@
       editorHtml = `
         <div class="admin-meta-bar">
           <div class="admin-meta-top">
-            <div style="display:flex;align-items:center;gap:10px;">
+            <div class="admin-meta-info">
               <span class="status-badge ${activeNode.status}" style="font-size:12px;padding:3px 10px;">
                 ${activeNode.status === 'published' ? '已发布（前台可见）' : '草稿（仅后台可见）'}
               </span>
@@ -915,19 +1337,19 @@
                 最后编辑：${escHtml(activeNode.updated_by)} · ${escHtml(activeNode.updated_at)}
               </span>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <button class="btn-outline btn-sm" id="btn-save-draft" style="height:34px;padding:0 14px;">保存草稿</button>
+            <div class="admin-meta-actions">
+              <button class="btn-outline btn-sm" id="btn-save-draft">保存草稿</button>
               ${
                 activeNode.status === 'published'
                   ? `<button class="btn-danger-outline" id="btn-offline-doc">下线（隐藏）</button>`
                   : ''
               }
-              <button class="btn-primary" id="btn-publish-doc" style="height:34px;border-radius:10px;padding:0 16px;">
+              <button class="btn-primary" id="btn-publish-doc">
                 ${activeNode.status === 'published' ? '更新并发布（实时生效）' : '发布（实时生效）'}
               </button>
             </div>
           </div>
-          <div class="admin-meta-fields" style="grid-template-columns:1fr 1fr 1.6fr;">
+          <div class="admin-meta-fields">
             <div class="field-group">
               <label>文档类型</label>
               <select class="field-input" id="edit-doc-mode">
@@ -944,11 +1366,11 @@
               ${
                 isExternal
                   ? `<div style="display:flex;gap:6px;">
-                      <input class="field-input" id="edit-external-url" value="${escHtml(activeNode.external_url || '')}" placeholder="粘贴外部文档链接..." style="font-family:var(--font-mono);font-size:12px;" />
+                      <input class="field-input" id="edit-external-url" value="${escHtml(activeNode.external_url || '')}" placeholder="粘贴飞书文档或第三方官方文档链接..." style="font-family:var(--font-mono);font-size:12px;" />
                       <button class="btn-outline btn-sm" id="btn-test-ext-url" style="height:34px;flex-shrink:0;">测试跳转</button>
                     </div>`
                   : `<div style="display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
-                      <span style="font-family:var(--font-mono);font-size:12px;color:#62748e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(publicDocUrl(activeNode.slug))}</span>
+                      <span style="font-family:var(--font-mono);font-size:12px;color:#62748e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(publicDocUrl(activeNode))}</span>
                       <button class="btn-outline btn-sm" id="btn-copy-doc-url" style="height:24px;padding:0 8px;font-size:11.5px;">复制链接</button>
                     </div>`
               }
@@ -966,7 +1388,7 @@
                     <input class="field-input" id="edit-title" value="${escHtml(activeNode.title)}" style="height:40px;font-size:15px;font-weight:700;" />
                   </div>
                   <p style="font-size:13px;color:#62748e;line-height:1.7;">
-                    当前文档设置为<strong>「外链跳转」</strong>（适用于 MiniMax 等由第三方维护的文档）。在前台 <code>/docs</code> 左侧目录中将展示标题及外链图标 <code>↗</code>，客户点击后会直接新标签页打开上方配置的外部文档地址。
+                    当前文档设置为<strong>「外链跳转」</strong>（适用于 MiniMax 等由外部产品经理/第三方维护的飞书文档）。在前台 <code>/docs</code> 左侧目录中将展示标题及外链图标 <code>↗</code>，客户点击后会直接新标签页打开上方配置的外部文档地址。
                   </p>
                 </div>
               </div>
@@ -1019,43 +1441,82 @@
             <p style="font-size:12px;color:#90a1b9;margin-bottom:16px;">提示：可直接在左侧目录树长按拖动调整目录顺序。</p>
             <div style="display:flex;gap:10px;">
               <button class="btn-primary" id="btn-save-folder" style="height:34px;border-radius:10px;">保存目录修改</button>
-              <button class="btn-outline" id="btn-add-doc-here">+ 在此目录下新建文档</button>
+                  <button class="btn-outline" id="btn-add-doc-here">+ 在此目录下新建文档</button>
             </div>
           </div>
         </div>
       `;
     }
 
+    const lineIcon = (paths) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+    const menuItem = (title, icon, section) => `
+      <button title="${title}" aria-label="${title}" ${section ? `aria-controls="ops-${section}"` : ''}>
+        ${icon}<span>${title}</span>
+      </button>`;
     return `
-      <header class="topbar">
-        <div class="topbar-left">
-          <div class="brand-wrap" id="admin-brand">
-            ${LOGO_SVG}
-            <div class="brand-text">
-              <span class="brand-title">日日新</span>
-              <span class="brand-sub">sensenova</span>
-            </div>
+      <div class="ops-shell">
+        <aside class="ops-rail">
+          <div class="ops-brand" title="TokenHub 运营后台 V1.1">
+            <span>TokenHub 运营后台</span><span class="ops-version">V1.1</span>
           </div>
-          <span class="context-pill mint">文档管理后台</span>
-          <span class="sso-pill"><span class="sso-dot"></span>${escHtml(state.adminAuth.name)} · 白名单已认证</span>
-        </div>
-        <div class="topbar-right">
-          <button class="btn-outline btn-sm" id="btn-admin-logout" style="height:32px;">退出登录</button>
-          <button class="btn-outline btn-sm" id="btn-reset-demo" style="height:32px;">重置演示数据</button>
-          <button class="nav-doc-btn" id="btn-admin-to-docs">${ICONS.book}<span>查看前台文档 (/docs)</span>${ICONS.ext}</button>
-          <button class="btn-outline" id="btn-admin-to-console">返回控制台</button>
-        </div>
-      </header>
-      <div class="admin-shell">
-        <aside class="admin-sidebar">
-          <div class="admin-sidebar-top">
-            <button class="btn-outline btn-sm" id="btn-new-folder" style="flex:1;">${ICONS.plus}<span>新建目录</span></button>
-            <button class="btn-primary btn-sm" id="btn-new-doc" style="flex:1;box-shadow:none;">${ICONS.plus}<span>新建文档</span></button>
-          </div>
-          <div style="padding:6px 14px;font-size:11px;color:#90a1b9;border-bottom:1px solid #f1f5f9;">长按拖动 ⋮⋮ 可调整目录或文档顺序</div>
-          <div class="admin-tree-scroll">${treeHtml}</div>
+          <nav class="ops-menu" id="ops-menu" aria-label="运营后台一级菜单">
+            <h2>模型管理</h2>
+            ${menuItem('模型列表', lineIcon('<path d="M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11"/>'))}
+            ${menuItem('模型管理', lineIcon('<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>'))}
+            ${menuItem('实例管理', lineIcon('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1m-1 11h1"/>'))}
+            <h2>客户管理</h2>
+            ${menuItem('客户管理', lineIcon('<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4a4 4 0 0 1 0 8m2 3a5 5 0 0 1 4 5v1"/>'))}
+            <h2>用量对账</h2>
+            ${menuItem('用量统计', ICONS.chart)}
+            ${menuItem('消费明细', ICONS.scroll)}
+            <h2>内容管理</h2>
+            ${menuItem('API 文档管理', ICONS.book, 'docs')}
+            ${menuItem('更新日志', lineIcon('<path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/>'), 'updates')}
+          </nav>
+          <button id="ops-collapse" aria-controls="ops-menu">${ICONS.chevronRight}</button>
         </aside>
-        <section class="admin-editor-area">${editorHtml}</section>
+        <div class="ops-backdrop"></div>
+        <div class="ops-main">
+          <header class="ops-topbar">
+            <div class="ops-breadcrumb">内容管理<span>/</span><strong id="ops-current"></strong></div>
+            <span class="sso-pill"><span class="sso-dot"></span>已复用运营后台登录与权限</span>
+            <button class="ops-account" popovertarget="ops-account-menu" aria-label="${OPERATIONS_EDITOR}">
+              <span class="ops-avatar">${lineIcon('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/>')}</span>
+              <span>${OPERATIONS_EDITOR}</span>${ICONS.chevronDown}
+            </button>
+            <div id="ops-account-menu" popover>
+              <button id="btn-admin-to-console">返回控制台</button>
+              <button id="btn-reset-demo">重置演示数据</button>
+            </div>
+          </header>
+          <main class="ops-workspace">
+            <section id="ops-docs" hidden>
+              <div class="ops-heading">
+                <div>
+                  <h1>API 文档管理</h1>
+                  <p>维护模型接入文档、外链和目录顺序。</p>
+                </div>
+                <div class="ops-actions">
+                  <button class="btn-outline" id="btn-admin-to-docs">${ICONS.book}查看前台文档</button>
+                  <a class="btn-outline" id="admin-preview-login" href="${escHtml(loginEntryUrl.href)}" target="_blank" rel="noopener noreferrer">预览登录页 ${ICONS.ext}</a>
+                  <button class="btn-outline ops-notice" id="btn-notice-config">${ICONS.announce}<span>更新通知配置</span></button>
+                </div>
+              </div>
+              <div class="admin-shell">
+                <aside class="admin-sidebar" aria-label="文档目录">
+                  <div class="admin-sidebar-top">
+                    <button class="btn-outline btn-sm" id="btn-new-folder">${ICONS.plus}<span>新建目录</span></button>
+                    <button class="btn-primary btn-sm" id="btn-new-doc">${ICONS.plus}<span>新建文档</span></button>
+                  </div>
+                  <div class="admin-sort-hint">长按 ⋮⋮ 拖动目录或文档可调整顺序</div>
+                  <div class="admin-tree-scroll">${treeHtml}</div>
+                </aside>
+                <section class="admin-editor-area">${editorHtml}</section>
+              </div>
+            </section>
+            <section id="ops-updates" hidden>${renderUpdatesAdmin()}</section>
+          </main>
+        </div>
       </div>
     `;
   }
@@ -1075,7 +1536,7 @@
             <div class="modal-body">
               <div class="field-group">
                 <label>API Key 名称（建议包含领用人或用途）</label>
-                <input class="field-input" id="input-new-key-name" placeholder="例如：示例应用测试" autofocus />
+                <input class="field-input" id="input-new-key-name" placeholder="例如：张三-Agent研发测试" autofocus />
               </div>
             </div>
             <div class="modal-footer">
@@ -1096,7 +1557,7 @@
               <button class="icon-mini-btn" id="modal-close">✕</button>
             </div>
             <div class="modal-body">
-              <p style="font-size:13px;color:#45556c;">此处仅生成演示密钥，不能调用真实服务。关闭弹窗后将无法再次查看完整明文：</p>
+              <p style="font-size:13px;color:#45556c;">请立即复制并妥善保存您的密钥，关闭弹窗后将无法再次查看完整明文：</p>
               <div class="key-result-box">
                 <span>${escHtml(state.modal.fullKey)}</span>
                 <button class="btn-outline btn-sm" id="btn-copy-created-key">${ICONS.copy}<span>复制</span></button>
@@ -1151,10 +1612,13 @@
   // ==================== MAIN RENDER & EVENT BINDING ====================
   function render() {
     const root = document.getElementById('app');
-    document.title = state.view === 'docs' ? 'API 文档 · 日日新 SenseNova' : initialTitle;
+    const titles = { login: '登录 TokenHub', docs: 'API 文档', updates: '更新日志', admin: 'TokenHub 运营后台' };
+    document.title = titles[state.view] ? titles[state.view] + ' · 日日新 SenseNova' : initialTitle;
     let body = '';
     if (state.view === 'console') body = renderConsoleView();
+    else if (state.view === 'login') body = renderLoginPreview();
     else if (state.view === 'docs') body = renderDocsView();
+    else if (state.view === 'updates') body = renderUpdatesView();
     else body = renderAdminView();
 
     root.innerHTML = body + renderModal();
@@ -1162,6 +1626,9 @@
   }
 
   function bindEvents() {
+    document.getElementById('btn-notice-config')?.addEventListener('click', openNoticeSettings);
+    document.getElementById('demo-signin')?.addEventListener('click', () => openConsole());
+    if (state.view === 'login') updateLoginBanner();
     // Copy code buttons everywhere
     document.querySelectorAll('[data-copy-code]').forEach((btn) => {
       btn.onclick = () => copyText(decodeURIComponent(btn.dataset.copyCode), '代码已复制到剪贴板');
@@ -1198,6 +1665,7 @@
     });
 
     // Public Docs events
+    document.getElementById('brand-home')?.addEventListener('click', () => openConsole());
     const backConsoleBtn = document.getElementById('btn-back-console');
     if (backConsoleBtn) backConsoleBtn.onclick = () => openConsole('keys');
     const toAdminBtn = document.getElementById('btn-to-admin');
@@ -1269,86 +1737,11 @@
       };
     });
 
-    // Admin Password + Whitelist Auth Gate events
-    const DEMO_ACCOUNTS = {
-      demo_editor: { username: 'demo_editor', password: demoCode, name: '示例编辑员', role: '编辑员', allowed: true },
-      demo_viewer: { username: 'demo_viewer', password: demoCode, name: '示例访客', role: '访客', allowed: false }
-    };
-
-    const fillWhitelistBtn = document.getElementById('btn-fill-whitelist');
-    if (fillWhitelistBtn) {
-      fillWhitelistBtn.onclick = () => {
-        const u = document.getElementById('login-username');
-        const p = document.getElementById('login-password');
-        if (u) u.value = 'demo_editor';
-        if (p) p.value = demoCode;
-      };
-    }
-
-    const fillNormalBtn = document.getElementById('btn-fill-normal');
-    if (fillNormalBtn) {
-      fillNormalBtn.onclick = () => {
-        const u = document.getElementById('login-username');
-        const p = document.getElementById('login-password');
-        if (u) u.value = 'demo_viewer';
-        if (p) p.value = demoCode;
-      };
-    }
-
-    const submitLogin = () => {
-      const u = (document.getElementById('login-username')?.value || '').trim().toLowerCase();
-      const p = (document.getElementById('login-password')?.value || '').trim();
-      if (!u || !p) {
-        state.loginError = '请输入登录账号和密码';
-        render();
-        return;
-      }
-      const acct = DEMO_ACCOUNTS[u];
-      if (!acct || acct.password !== p) {
-        state.loginError = '账号或密码错误（可使用下方快捷按钮填入演示账号）';
-        render();
-        return;
-      }
-      state.loginError = '';
-      state.adminAuth = { username: acct.username, name: acct.name, role: acct.role, allowed: acct.allowed };
-      if (acct.allowed) showToast(`欢迎回来，${acct.name}！已通过白名单校验`);
-      render();
-    };
-
-    const loginSubmitBtn = document.getElementById('btn-login-submit');
-    if (loginSubmitBtn) loginSubmitBtn.onclick = submitLogin;
-    const loginPwdInput = document.getElementById('login-password');
-    if (loginPwdInput) {
-      loginPwdInput.onkeydown = (e) => {
-        if (e.key === 'Enter') submitLogin();
-      };
-    }
-
-    const switchSsoBtn = document.getElementById('btn-switch-sso');
-    if (switchSsoBtn) {
-      switchSsoBtn.onclick = () => {
-        state.adminAuth = null;
-        state.loginError = '';
-        render();
-      };
-    }
-    const deniedToDocs = document.getElementById('btn-denied-to-docs');
-    if (deniedToDocs) deniedToDocs.onclick = () => openDocs();
-    const adminLogoutBtn = document.getElementById('btn-admin-logout');
-    if (adminLogoutBtn) {
-      adminLogoutBtn.onclick = () => {
-        state.adminAuth = null;
-        state.loginError = '';
-        showToast('已退出文档管理后台');
-        render();
-      };
-    }
-
     const copyDocUrlBtn = document.getElementById('btn-copy-doc-url');
     if (copyDocUrlBtn) {
       copyDocUrlBtn.onclick = () => {
         const node = state.docs.find((d) => d.id === state.activeAdminId);
-        if (node) copyText(publicDocUrl(node.slug), '演示文档链接已复制');
+        if (node) copyText(publicDocUrl(node), '文档链接已复制');
       };
     }
 
@@ -1395,7 +1788,7 @@
           }
           node.content_md = rawMd;
           node.content_html = renderMarkdown(rawMd).html;
-          node.updated_by = (state.adminAuth && state.adminAuth.name) || '示例编辑员';
+          node.updated_by = OPERATIONS_EDITOR;
           node.updated_at = nowStr();
           saveStorage(STORAGE_DOCS_KEY, state.docs);
           showToast(`已成功导入「${file.name}」，检查后点击「发布」即可同步前台`);
@@ -1407,18 +1800,55 @@
     }
 
     // Admin events
+    if (state.view === 'admin') {
+      bindUpdatesAdmin();
+      showOpsSection(state.opsSection);
+      setOpsCollapsed(opsCollapsed);
+      const collapse = document.getElementById('ops-collapse');
+      collapse.onclick = () => {
+        setOpsCollapsed(!opsCollapsed);
+        if (!opsCollapsed && compactOpsScreen.matches) document.querySelector('.ops-menu .active')?.focus();
+      };
+      document.querySelector('.ops-backdrop').onclick = () => setOpsCollapsed(true);
+      document.querySelector('.ops-rail').onkeydown = (event) => {
+        if (event.key === 'Escape') {
+          setOpsCollapsed(true);
+          collapse.focus();
+        }
+      };
+      document.querySelectorAll('.ops-menu button').forEach((item) => {
+        item.onclick = () => {
+          const target = item.getAttribute('aria-controls');
+          if (!target) return showToast(`${item.title}仅作导航展示`);
+          showOpsSection(target.slice(4));
+          if (compactOpsScreen.matches && !opsCollapsed) {
+            setOpsCollapsed(true);
+            collapse.focus();
+          }
+        };
+      });
+    }
+
     const adminToDocs = document.getElementById('btn-admin-to-docs');
-    if (adminToDocs) adminToDocs.onclick = () => openDocs(state.activeAdminId);
+    if (adminToDocs) adminToDocs.onclick = () => {
+      const doc = getPublishedDocsOrdered().find((item) => item.id === state.activeAdminId);
+      window.open(noticeUrl(doc) || docsEntryUrl.href, '_blank', 'noopener,noreferrer');
+    };
     const adminToConsole = document.getElementById('btn-admin-to-console');
     if (adminToConsole) adminToConsole.onclick = () => openConsole('keys');
 
     const resetBtn = document.getElementById('btn-reset-demo');
     if (resetBtn) {
       resetBtn.onclick = () => {
+        if (!window.confirm('确认重置全部演示数据？本地修改将丢失。')) return;
         state.docs = JSON.parse(JSON.stringify(window.INITIAL_DOC_NODES));
+        state.updates = DEFAULT_UPDATES.slice();
+        saveStorage(STORAGE_UPDATES_KEY, state.updates);
         state.apiKeys = JSON.parse(JSON.stringify(window.INITIAL_API_KEYS));
         saveStorage(STORAGE_DOCS_KEY, state.docs);
         saveStorage(STORAGE_KEYS_KEY, state.apiKeys);
+        state.notice = { ...DEFAULT_NOTICE, revision: String(Date.now()) };
+        saveStorage(STORAGE_NOTICE_KEY, state.notice);
         state.activeDocId = 'doc-deepseek';
         state.activeAdminId = 'doc-deepseek';
         showToast('已恢复初始演示数据');
@@ -1442,13 +1872,13 @@
         parent_id: targetFolder,
         node_type: 'doc',
         title: '新建 API 文档',
-        slug: 'new-doc-' + String(Date.now()).slice(-4),
+        slug: 'new-' + id,
         sort_order: 50,
         status: 'draft',
-        updated_by: (state.adminAuth && state.adminAuth.name) || '示例编辑员',
+        updated_by: OPERATIONS_EDITOR,
         updated_at: nowStr(),
         published_at: null,
-        content_md: `## 一、接口说明\n\n在此输入接口描述与调用示例...\n\n\`\`\`bash\ncurl https://api.example.invalid/v1/chat/completions \\\n  -H "Authorization: Bearer {demo_api_key}"\n\`\`\``
+        content_md: `## 一、接口说明\n\n在此输入接口描述与调用示例...\n\n\`\`\`bash\ncurl https://token.sensenova.cn/v1/chat/completions \\\n  -H "Authorization: Bearer sk-your-api-key"\n\`\`\``
       };
       state.docs.push(newDoc);
       saveStorage(STORAGE_DOCS_KEY, state.docs);
@@ -1481,7 +1911,7 @@
           sort_order: 60,
           status: 'published',
           content_md: '',
-          updated_by: (state.adminAuth && state.adminAuth.name) || '示例编辑员',
+          updated_by: OPERATIONS_EDITOR,
           updated_at: nowStr(),
           published_at: nowStr()
         };
@@ -1780,7 +2210,7 @@
       } else if (wysiwygEl) {
         node.content_html = wysiwygEl.innerHTML;
       }
-      node.updated_by = (state.adminAuth && state.adminAuth.name) || '示例编辑员';
+      node.updated_by = OPERATIONS_EDITOR;
       node.updated_at = nowStr();
       if (targetStatus) {
         node.status = targetStatus;
@@ -1849,13 +2279,13 @@
     const confirmKeyBtn = document.getElementById('modal-confirm-key');
     if (confirmKeyBtn) {
       confirmKeyBtn.onclick = () => {
-        const name = (document.getElementById('input-new-key-name')?.value || '').trim() || '新建演示 Key';
+        const name = (document.getElementById('input-new-key-name')?.value || '').trim() || '新创建的企业 Key';
         const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-        const fullKey = `demo-key-${Math.random().toString(36).slice(2, 14)}${suffix}`;
+        const fullKey = `sk-sn-live-${Math.random().toString(36).slice(2, 14)}${suffix}`;
         state.apiKeys.unshift({
           id: 'key-' + Date.now(),
           name,
-          masked: `demo-••••••${suffix}`,
+          masked: `sk-s••••••${suffix}`,
           createdAt: nowStr() + ':00',
           lastUsed: '-'
         });
@@ -1885,5 +2315,22 @@
     }
   }
 
-  render();
+  window.addEventListener('hashchange', renderRoute);
+  window.addEventListener('storage', (event) => {
+    if (event.storageArea !== localStorage) return;
+    if (event.key === STORAGE_NOTICE_KEY || event.key === null) {
+      state.notice = loadStorage(STORAGE_NOTICE_KEY, DEFAULT_NOTICE);
+    }
+    if (event.key === STORAGE_UPDATES_KEY || event.key === null) {
+      state.updates = loadStorage(STORAGE_UPDATES_KEY, DEFAULT_UPDATES);
+      if (state.view === 'admin') refreshUpdateRows();
+    }
+    if ((event.key === STORAGE_DOCS_KEY || event.key === null) && state.view !== 'admin') {
+      state.docs = loadStorage(STORAGE_DOCS_KEY, window.INITIAL_DOC_NODES);
+      if (state.view === 'docs') render();
+    }
+    if (state.view === 'login') updateLoginBanner();
+    if (state.view === 'updates' && [STORAGE_UPDATES_KEY, STORAGE_DOCS_KEY, null].includes(event.key)) render();
+  });
+  renderRoute();
 })();
