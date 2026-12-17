@@ -16,6 +16,7 @@
     }
   ];
   const DISMISSED_NOTICE_KEY = 'sensenova_tokenhub_dismissed_notice_v1';
+  const DEMO_SESSION_KEY = 'sensenova_tokenhub_demo_session_v1';
   const DEFAULT_NOTICE = {
     enabled: true,
     message: 'DeepSeek-V4.1-Flash 已正式上线 TokenHub，支持 1M 上下文与 Agent 工具调用，欢迎体验！',
@@ -27,6 +28,7 @@
   const docsEntryUrl = new URL('#/docs', window.location.href);
   docsEntryUrl.search = '';
   const loginEntryUrl = new URL('#/login', docsEntryUrl);
+  const consoleHash = '#/console';
   const opsHash = '#/ops/api-docs';
   const updatesAdminHash = '#/ops/updates';
   const updatesUrl = new URL('#/updates', docsEntryUrl);
@@ -45,7 +47,6 @@
 
   const ICONS = {
     announce: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 8H5a3 3 0 0 0-3 3v1a3 3 0 0 0 3 3h4l10 4V4L9 8Zm0 0v7M5 15l2 6h3l-2-6M22 10v3"/></svg>`,
-    eye: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>`,
     key: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>`,
     chart: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
     scroll: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>`,
@@ -97,151 +98,75 @@
       .replace(/"/g, '&quot;');
   }
 
-  // ==================== LIGHTWEIGHT MARKDOWN RENDERER ====================
-  function renderInline(text) {
-    let out = escHtml(text);
-    // Images: ![alt](src)
-    out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" />');
-    // Links: [label](href)
-    out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
-      if (href.startsWith('#doc-')) {
-        const docId = href.slice(1);
-        return `<a href="javascript:void(0)" data-jump-doc="${docId}">${label}</a>`;
-      }
-      return `<a href="${href}" target="_blank" rel="noopener">${label}</a>`;
-    });
-    // Inline code
-    out = out.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
-    // Bold
-    out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    // Italic
-    out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    return out;
+  // Shared by the editor and the public reader. Raw HTML is displayed as text.
+  const markdown = window.markdownit({ html: false, breaks: true });
+  const rules = markdown.renderer.rules;
+  rules.code_inline = (tokens, i) => `<code class="inline-code">${escHtml(tokens[i].content)}</code>`;
+  rules.code_block = rules.fence = (tokens, i, options, env) => {
+    const lang = tokens[i].info.trim() || 'text';
+    const code = tokens[i].content.replace(/\n$/, '');
+    if (/^(mermaid|math|latex)\b/i.test(lang)) env.notes.add('图表和公式按源码显示');
+    return `<div class="code-block-wrap"><div class="code-block-header">
+      <span>${escHtml(lang)}</span><button class="copy-code-btn">${ICONS.copy}<span>复制</span></button>
+      </div><pre class="code-block-pre">${escHtml(code)}</pre></div>\n`;
+  };
+  rules.link_open = (tokens, i, options, env) => {
+    const href = tokens[i].attrGet('href') || '';
+    if (/^#doc-[\w-]+$/.test(href)) {
+      return `<a href="${href}" data-jump-doc="${href.slice(1)}">`;
+    }
+    if (/^(https?:\/\/|mailto:)/i.test(href)) {
+      return `<a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer">`;
+    }
+    env.notes.add('相对路径和不支持的链接需重新配置');
+    return `<a data-missing-href="${escHtml(href)}">`;
+  };
+  rules.image = (tokens, i, options, env) => {
+    const src = tokens[i].attrGet('src') || '';
+    const alt = tokens[i].content;
+    if (!/^(https?:\/\/|data:image\/(?:png|jpe?g|gif|webp);base64,)/i.test(src)) {
+      env.notes.add('本地图片需用「插入图片」补充');
+      return `<span class="md-missing-image">![${escHtml(alt)}](${escHtml(src)})</span>`;
+    }
+    return `<img src="${escHtml(src)}" alt="${escHtml(alt)}" referrerpolicy="no-referrer">`;
+  };
+
+  function renderMarkdown(source, extractTitle = false) {
+    const env = { notes: new Set() };
+    const tokens = markdown.parse(source, env);
+    let title = '';
+    if (extractTitle && tokens[0]?.type === 'heading_open' && tokens[0].tag === 'h1') {
+      title = tokens[1].children.map(t => t.content).join('').trim();
+      if (title) tokens.splice(0, 3);
+    }
+    const html = markdown.renderer.render(tokens, markdown.options, env).trim();
+    return { title, html, notes: [...env.notes] };
   }
 
-  function renderMarkdown(md) {
-    const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
-    const html = [];
-    const toc = [];
-    let i = 0;
-    let headingIdx = 0;
-
-    while (i < lines.length) {
-      const line = lines[i];
-
-      // Code block ```lang
-      if (line.trim().startsWith('```')) {
-        const lang = line.trim().slice(3).trim() || 'text';
-        const codeLines = [];
-        i++;
-        while (i < lines.length && !lines[i].trim().startsWith('```')) {
-          codeLines.push(lines[i]);
-          i++;
-        }
-        i++; // skip closing ```
-        const rawCode = codeLines.join('\n');
-        const encoded = encodeURIComponent(rawCode);
-        html.push(`
-          <div class="code-block-wrap">
-            <div class="code-block-header">
-              <span>${escHtml(lang)}</span>
-              <button class="copy-code-btn" data-copy-code="${encoded}">${ICONS.copy}<span>复制</span></button>
-            </div>
-            <pre class="code-block-pre">${escHtml(rawCode)}</pre>
-          </div>
-        `);
-        continue;
+  // Try legacy Chinese text only if strict UTF-8 decoding fails.
+  async function readMarkdownFile(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bom = (bytes[0] << 8) | bytes[1];
+    let encoding = bom === 0xfffe ? 'utf-16le' : bom === 0xfeff ? 'utf-16be' : 'utf-8';
+    let source;
+    try {
+      source = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    } catch {
+      if (encoding !== 'utf-8' || bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+        throw new Error('文件编码有误，请另存为 UTF-8 后重试。');
       }
-
-      // Headings
-      const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
-      if (hMatch) {
-        const level = hMatch[1].length;
-        const rawTitle = hMatch[2].trim();
-        const id = `sec-${++headingIdx}`;
-        if (level === 2 || level === 3) {
-          toc.push({ id, level, title: rawTitle.replace(/[*`]/g, '') });
-        }
-        html.push(`<h${level} id="${id}">${renderInline(rawTitle)}</h${level}>`);
-        i++;
-        continue;
+      encoding = 'gb18030';
+      try {
+        source = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+      } catch {
+        throw new Error('无法识别文件编码，请另存为 UTF-8 后重试。');
       }
-
-      // Blockquote
-      if (line.trim().startsWith('>')) {
-        const bqLines = [];
-        while (i < lines.length && lines[i].trim().startsWith('>')) {
-          bqLines.push(lines[i].trim().replace(/^>\s?/, ''));
-          i++;
-        }
-        html.push(`<blockquote>${bqLines.map(renderInline).join('<br/>')}</blockquote>`);
-        continue;
-      }
-
-      // Table
-      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
-        const parseRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-        const headers = parseRow(line);
-        i += 2;
-        const rows = [];
-        while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
-          rows.push(parseRow(lines[i]));
-          i++;
-        }
-        const ths = headers.map((h) => `<th>${renderInline(h)}</th>`).join('');
-        const trs = rows
-          .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join('')}</tr>`)
-          .join('');
-        html.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
-        continue;
-      }
-
-      // Unordered list
-      if (/^\s*[-*]\s+/.test(line)) {
-        const items = [];
-        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-          items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
-          i++;
-        }
-        html.push(`<ul>${items.map((it) => `<li>${renderInline(it)}</li>`).join('')}</ul>`);
-        continue;
-      }
-
-      // Ordered list
-      if (/^\s*\d+\.\s+/.test(line)) {
-        const items = [];
-        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-          items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
-          i++;
-        }
-        html.push(`<ol>${items.map((it) => `<li>${renderInline(it)}</li>`).join('')}</ol>`);
-        continue;
-      }
-
-      // Empty line
-      if (line.trim() === '') {
-        i++;
-        continue;
-      }
-
-      // Paragraph
-      const pLines = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() !== '' &&
-        !lines[i].trim().startsWith('```') &&
-        !/^(#{1,3})\s+/.test(lines[i]) &&
-        !lines[i].trim().startsWith('>') &&
-        !/^\s*[-*]\s+/.test(lines[i]) &&
-        !/^\s*\d+\.\s+/.test(lines[i])
-      ) {
-        pLines.push(lines[i]);
-        i++;
-      }
-      html.push(`<p>${pLines.map(renderInline).join('<br/>')}</p>`);
     }
-
-    return { html: html.join('\n'), toc };
+    if (!source.trim()) throw new Error('文件为空，已保留当前内容。');
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(source)) throw new Error('请导入纯文本 Markdown 文件。');
+    const result = renderMarkdown(source, true);
+    if (encoding === 'gb18030') result.notes.unshift('已按 GB18030 解码，请核对中文');
+    return result;
   }
 
   function getDocHtml(node) {
@@ -268,14 +193,6 @@
       }
     });
 
-    temp.querySelectorAll('.code-block-wrap').forEach((wrap) => {
-      const pre = wrap.querySelector('.code-block-pre');
-      const btn = wrap.querySelector('.copy-code-btn');
-      if (pre && btn) {
-        btn.setAttribute('data-copy-code', encodeURIComponent(pre.textContent || ''));
-      }
-    });
-
     return { html: temp.innerHTML, toc };
   }
 
@@ -290,65 +207,83 @@
 
   function htmlToMarkdown(node) {
     if (!node) return '';
-    if (!node.content_html && node.content_md) {
+    if (typeof node.content_html !== 'string' && node.content_md) {
       return `# ${node.title}\n\n${node.content_md}\n`;
     }
     const temp = document.createElement('div');
     temp.innerHTML = getDocHtml(node);
-    const inlineToMd = (el) => {
-      let res = '';
-      el.childNodes.forEach((child) => {
-        if (child.nodeType === 3) {
-          res += child.textContent;
-        } else if (child.nodeType === 1) {
-          const tag = child.tagName;
-          if (tag === 'STRONG' || tag === 'B') res += `**${inlineToMd(child)}**`;
-          else if (tag === 'EM' || tag === 'I') res += `*${inlineToMd(child)}*`;
-          else if (tag === 'CODE') res += `\`${child.textContent}\``;
-          else if (tag === 'A') res += `[${inlineToMd(child)}](${child.getAttribute('href') || ''})`;
-          else if (tag === 'IMG') res += `![${child.getAttribute('alt') || 'image'}](${child.getAttribute('src') || ''})`;
-          else if (tag === 'BR') res += '\n';
-          else res += inlineToMd(child);
-        }
-      });
-      return res;
+    const ticksFor = (text, minimum) => {
+      const longest = (text.match(/`+/g) || []).reduce((n, run) => Math.max(n, run.length), 0);
+      return '`'.repeat(Math.max(minimum, longest + 1));
     };
+
+    const inline = (parent) => Array.from(parent.childNodes, child => {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const value = child.textContent;
+        return child.previousSibling?.nodeName === 'BR' ? value.replace(/^\n/, '') : value;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) return '';
+      const tag = child.tagName;
+      if (tag === 'BR') return '\n';
+      if (tag === 'CODE') {
+        const text = child.textContent;
+        const ticks = ticksFor(text, 1);
+        const pad = /^`|`$/.test(text) ? ' ' : '';
+        return ticks + pad + text + pad + ticks;
+      }
+      if (tag === 'IMG') return `![${child.getAttribute('alt') || ''}](${child.getAttribute('src') || ''})`;
+      if (tag === 'OL' || tag === 'UL') return '\n' + list(child);
+      if (child.classList.contains('code-block-wrap')) return '\n' + codeBlock(child);
+      const text = inline(child);
+      if (tag === 'STRONG' || tag === 'B') return `**${text}**`;
+      if (tag === 'EM' || tag === 'I') return `*${text}*`;
+      if (tag === 'S' || tag === 'DEL') return `~~${text}~~`;
+      if (tag === 'A') {
+        const href = child.dataset.jumpDoc ? '#' + child.dataset.jumpDoc : child.getAttribute('href') || child.dataset.missingHref;
+        return href ? `[${text}](${href})` : text;
+      }
+      return text;
+    }).join('');
+
+    const list = el => Array.from(el.children, (li, i) => {
+      const bullet = el.tagName === 'OL' ? `${el.start + i}. ` : '- ';
+      return bullet + inline(li).trim().replace(/\n+/g, '\n' + ' '.repeat(bullet.length));
+    }).join('\n');
+
+    const codeBlock = el => {
+      const lang = (el.querySelector('.code-block-header span')?.textContent || '').trim();
+      const code = el.querySelector('.code-block-pre')?.textContent || '';
+      const fence = ticksFor(code, 3);
+      return fence + lang + '\n' + code + '\n' + fence;
+    };
+
     const blocks = [`# ${node.title}`];
-    temp.childNodes.forEach((el) => {
-      if (el.nodeType === 3) {
-        const t = el.textContent.trim();
-        if (t) blocks.push(t);
+    temp.childNodes.forEach(el => {
+      if (el.nodeType === Node.TEXT_NODE) {
+        if (el.textContent.trim()) blocks.push(el.textContent.trim());
         return;
       }
-      if (el.nodeType !== 1) return;
+      if (el.nodeType !== Node.ELEMENT_NODE) return;
       const tag = el.tagName;
-      if (tag === 'H1') blocks.push(`# ${el.textContent.trim()}`);
-      else if (tag === 'H2') blocks.push(`## ${el.textContent.trim()}`);
-      else if (tag === 'H3') blocks.push(`### ${el.textContent.trim()}`);
-      else if (tag === 'BLOCKQUOTE') blocks.push(`> ${inlineToMd(el).trim().replace(/\n/g, '\n> ')}`);
-      else if (tag === 'UL') {
-        const items = Array.from(el.querySelectorAll(':scope > li')).map((li) => `- ${inlineToMd(li).trim()}`);
-        blocks.push(items.join('\n'));
-      } else if (tag === 'OL') {
-        const items = Array.from(el.querySelectorAll(':scope > li')).map((li, idx) => `${idx + 1}. ${inlineToMd(li).trim()}`);
-        blocks.push(items.join('\n'));
-      } else if (tag === 'TABLE') {
-        const rows = Array.from(el.querySelectorAll('tr')).map((tr) =>
-          Array.from(tr.querySelectorAll('th,td')).map((td) => inlineToMd(td).trim().replace(/\n/g, ' '))
+      if (/^H[1-6]$/.test(tag)) blocks.push('#'.repeat(Number(tag[1])) + ' ' + inline(el).trim());
+      else if (tag === 'HR') blocks.push('---');
+      else if (tag === 'BLOCKQUOTE') blocks.push('> ' + inline(el).trim().replace(/\n/g, '\n> '));
+      else if (tag === 'UL' || tag === 'OL') blocks.push(list(el));
+      else if (tag === 'TABLE') {
+        const rows = Array.from(el.rows, tr => Array.from(tr.cells, td =>
+          inline(td).trim().replace(/\n/g, ' ').replace(/\|/g, '\\|')
+        ));
+        if (!rows.length) return;
+        const alignment = Array.from(el.rows[0].cells, th =>
+          ({ center: ':---:', right: '---:', left: ':---' })[th.style.textAlign] || '---'
         );
-        if (rows.length) {
-          const header = `| ${rows[0].join(' | ')} |`;
-          const sep = `| ${rows[0].map(() => ':---').join(' | ')} |`;
-          const body = rows.slice(1).map((r) => `| ${r.join(' | ')} |`);
-          blocks.push([header, sep, ...body].join('\n'));
-        }
-      } else if (el.classList.contains('code-block-wrap')) {
-        const lang = (el.querySelector('.code-block-header span')?.textContent || '').trim();
-        const code = el.querySelector('.code-block-pre')?.textContent || '';
-        blocks.push(`\`\`\`${lang}\n${code}\n\`\`\``);
-      } else {
-        const txt = inlineToMd(el).trim();
-        if (txt) blocks.push(txt);
+        rows.splice(1, 0, alignment);
+        blocks.push(rows.map(row => `| ${row.join(' | ')} |`).join('\n'));
+      } else if (el.classList.contains('code-block-wrap')) blocks.push(codeBlock(el));
+      else if (tag === 'IMG') blocks.push(`![${el.alt}](${el.getAttribute('src')})`);
+      else {
+        const text = inline(el).trim();
+        if (text) blocks.push(text);
       }
     });
     return blocks.join('\n\n') + '\n';
@@ -371,7 +306,8 @@
 
   // ==================== APP STATE ====================
   const state = {
-    view: 'console',
+    view: 'login',
+    signedIn: false,
     consoleTab: 'keys', // 'keys' | 'usage' | 'details'
     apiKeys: loadStorage(STORAGE_KEYS_KEY, window.INITIAL_API_KEYS),
     docs: loadStorage(STORAGE_DOCS_KEY, window.INITIAL_DOC_NODES),
@@ -451,9 +387,8 @@
     const hash = window.location.hash;
     document.querySelector('.notice-drawer[open]')?.close();
     state.modal = null;
-    if (hash === loginEntryUrl.hash) {
-      state.view = 'login';
-      render();
+    if (hash === consoleHash) {
+      openConsole();
     } else if (hash === opsHash || hash === updatesAdminHash) {
       const section = hash === updatesAdminHash ? 'updates' : 'docs';
       if (state.view === 'admin') showOpsSection(section);
@@ -469,8 +404,24 @@
       state.activeDocId = null;
       openDocs(requested?.id);
     } else {
-      openConsole();
+      openLogin();
     }
+  }
+
+  // Demo sign-in is scoped to this tab. Opening the shared homepage always starts at login.
+  function setDemoSession(signedIn) {
+    state.signedIn = signedIn;
+    try {
+      if (signedIn) sessionStorage.setItem(DEMO_SESSION_KEY, '1');
+      else sessionStorage.removeItem(DEMO_SESSION_KEY);
+    } catch {}
+  }
+
+  function openLogin() {
+    setDemoSession(false);
+    if (window.location.hash) setRoute(loginEntryUrl.hash);
+    state.view = 'login';
+    render();
   }
 
   function openDocs(docId) {
@@ -503,13 +454,14 @@
   }
 
   function openConsole(tab = 'keys') {
-    setRoute('');
+    if (!state.signedIn) return openLogin();
+    setRoute(consoleHash);
     state.view = 'console';
     state.consoleTab = tab;
     render();
   }
 
-  // ==================== LOGIN PREVIEW & UPDATE NOTICE ====================
+  // ==================== LOGIN & ANNOUNCEMENTS ====================
   function noticeUrl(doc) {
     if (!doc || doc.status !== 'published') return '';
     if (doc.kind === 'update') return publicUpdateUrl(doc);
@@ -527,7 +479,7 @@
       .concat(publishedUpdates().map(item => ({ ...item, kind: 'update' })));
   }
 
-  function renderLoginPreview() {
+  function renderLoginView() {
     return `
       <main class="login-preview">
         <div id="login-notice" aria-live="polite"></div>
@@ -541,7 +493,7 @@
               </div>
             </div>
             <h1>登录 TokenHub</h1>
-            <p class="login-subtitle">企业控制台 · 登录页演示</p>
+            <p class="login-subtitle">使用企业账号登录控制台</p>
             <div class="login-example">
               <div class="login-field"><span>企业账号</span><div>demo@example.com</div></div>
               <div class="login-field"><span>密码</span><div aria-label="演示密码">••••••••••••</div></div>
@@ -574,12 +526,12 @@
       return;
     }
     region.innerHTML = `
-      <aside class="login-banner" aria-label="更新通知">
+      <aside class="login-banner" aria-label="登录页公告">
         <div class="notice-message">${ICONS.announce}<span>${escHtml(notice.message)}</span></div>
         <a class="notice-details" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">
           点击查看详情 ${ICONS.ext}
         </a>
-        <button class="notice-close" aria-label="关闭本次通知" title="关闭本次通知">×</button>
+        <button class="notice-close" aria-label="关闭本条公告" title="关闭本条公告">×</button>
       </aside>
     `;
     region.querySelector('.notice-close').onclick = () => {
@@ -599,32 +551,36 @@
     dialog.innerHTML = `
       <form class="notice-form">
         <header class="notice-form-head">
-          <h2 id="notice-settings-title">顶部更新通知配置</h2>
+          <h2 id="notice-settings-title">公告管理</h2>
           <button type="button" class="notice-close" aria-label="关闭配置" data-cancel>×</button>
         </header>
         <div class="notice-form-body">
           <label class="notice-toggle-row">
-            <span>登录页展示通知</span>
+            <span>在登录页顶部展示公告</span>
             <input type="checkbox" id="notice-enabled" role="switch" ${config.enabled ? 'checked' : ''}>
           </label>
           <div class="field-group">
-            <label for="notice-message">通知文案</label>
-            <textarea class="field-input" id="notice-message" placeholder="输入模型上线或产品更新信息" rows="4">${escHtml(config.message)}</textarea>
+            <label for="notice-message">公告文案</label>
+            <textarea class="field-input" id="notice-message" placeholder="填写模型上线、服务异常或系统维护等公告" rows="4">${escHtml(config.message)}</textarea>
           </div>
           <div class="field-group">
-            <label for="notice-target">跳转目标</label>
+            <label for="notice-target">公告详情跳转目标</label>
             <select class="field-input" id="notice-target">
-              <option value="">${targets.length ? '请选择文档、外链或更新日志' : '暂无已发布内容'}</option>
-              ${targets.map(doc => `
-                <option value="${escHtml(doc.id)}" ${doc.id === config.targetId ? 'selected' : ''}>
-                  ${escHtml(doc.title)}${doc.kind === 'update' ? '（更新日志）' : doc.doc_mode === 'external' ? '（外链 ↗）' : ''}
-                </option>
-              `).join('')}
+              <option value="">${targets.length ? '请选择已发布的更新日志、文档或外链' : '暂无已发布内容'}</option>
+              ${['更新日志', 'API 文档及外链'].map(label => {
+                const group = targets.filter(doc => (doc.kind === 'update') === (label === '更新日志'));
+                if (!group.length) return '';
+                return `<optgroup label="${label}">${group.map(doc => `
+                  <option value="${escHtml(doc.id)}" ${doc.id === config.targetId ? 'selected' : ''}>
+                    ${escHtml(doc.title)}${doc.doc_mode === 'external' ? '（外链 ↗）' : ''}
+                  </option>
+                `).join('')}</optgroup>`;
+              }).join('')}
             </select>
             <p class="notice-hint" id="notice-target-hint"></p>
           </div>
           <section class="notice-preview-section">
-            <h3>横幅预览</h3>
+            <h3>登录页公告预览</h3>
             <div class="notice-mini-banner">
               <div class="notice-message">${ICONS.announce}<span></span></div>
               <a class="notice-details" target="_blank" rel="noopener noreferrer">点击查看详情 ${ICONS.ext}</a>
@@ -658,22 +614,22 @@
           : `在新标签页免登录查看${doc.kind === 'update' ? '更新日志' : '文档'}。目标下线或删除后，横幅自动隐藏。`;
       if (doc) details.href = noticeUrl(doc);
       else details.removeAttribute('href');
-      form.querySelector('.notice-message span').textContent = message.value.trim() || '输入通知文案后在此预览';
+      form.querySelector('.notice-message span').textContent = message.value.trim() || '输入公告文案后在此预览';
       form.querySelector('#notice-preview-hint').textContent = !enabled.checked
-        ? '保存后，登录页将隐藏这条通知。'
-        : doc && message.value.trim() ? '保存后，登录页将实时显示这条通知。' : '填写文案并选定跳转目标后即可开启通知。';
+        ? '保存后，登录页将隐藏这条公告。'
+        : doc && message.value.trim() ? '保存后，登录页将立即展示这条公告。' : '填写文案并选定跳转目标后即可开启公告。';
     }
     form.oninput = preview;
     form.onsubmit = (event) => {
       event.preventDefault();
       const text = message.value.trim();
       if (enabled.checked && !text) {
-        error.textContent = '开启通知前，请填写通知文案。';
+        error.textContent = '开启公告前，请填写公告文案。';
         message.focus();
         return;
       }
       if (enabled.checked && !selectedDoc()) {
-        error.textContent = '开启通知前，请选择已发布的文档、外链或更新日志。';
+        error.textContent = '开启公告前，请选择已发布的更新日志、文档或外链。';
         target.focus();
         return;
       }
@@ -690,7 +646,7 @@
       }
       state.notice = next;
       dialog.close();
-      showToast(next.enabled ? '更新通知已保存，登录页已同步' : '已关闭登录页更新通知');
+      showToast(next.enabled ? '公告已保存，登录页已同步' : '已关闭登录页公告');
     };
     dialog.querySelectorAll('[data-cancel]').forEach((btn) => btn.onclick = () => dialog.close());
     dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };
@@ -733,13 +689,10 @@
   function renderUpdatesAdmin() {
     return `
       <div class="ops-heading">
-        <div>
-          <h1>更新日志</h1>
-          <p>发布产品更新，可关联 API 文档并配置为登录页通知。</p>
-        </div>
+        <h1>更新日志</h1>
         <div class="ops-actions">
           <a class="btn-outline" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">查看前台日志 ${ICONS.ext}</a>
-          <button id="update-notice" class="btn-outline ops-notice">${ICONS.announce}更新通知配置</button>
+          <button id="update-notice" class="btn-outline ops-notice">${ICONS.announce}公告管理</button>
           <button id="new-update" class="btn-primary">${ICONS.plus}新建日志</button>
         </div>
       </div>
@@ -902,7 +855,7 @@
       if (button.dataset.action === 'edit') return openUpdateForm(item);
       const remove = button.dataset.action === 'delete';
       const live = item.status === 'published';
-      const warning = live && state.notice.enabled && state.notice.targetId === item.id ? '登录页对应通知将同时隐藏。' : '';
+      const warning = live && state.notice.enabled && state.notice.targetId === item.id ? '登录页对应公告将同时隐藏。' : '';
       if ((remove || live) && !window.confirm(`确认${remove ? '删除' : '下线'}「${item.title}」？${warning}`)) return;
       if (!saveUpdate({ ...item, status: live ? 'draft' : 'published' }, remove)) {
         showToast('保存失败，请检查浏览器本地存储');
@@ -936,17 +889,16 @@
         <div class="topbar-center">
           <div class="search-box">
             <span class="search-icon">${ICONS.search}</span>
-            <input type="text" class="search-input" id="docs-search-input" placeholder="搜索模型、参数、错误码（如 Deepseek、429）..." value="${escHtml(state.searchQuery)}" />
+            <input type="text" class="search-input" id="docs-search-input" role="combobox" aria-label="搜索 API 文档" aria-autocomplete="list" autocomplete="off" aria-expanded="false" aria-controls="docs-search-results" placeholder="搜索模型、参数、错误码（如 GLM、400）" value="${escHtml(state.searchQuery)}" />
             ${searchDropdown}
           </div>
         </div>
         ` : ''}
         <div class="topbar-right">
           ${reading ? `
-          <button class="btn-outline btn-sm" id="btn-back-console">返回控制台</button>
+          ${state.view === 'docs' ? `<button class="btn-outline btn-sm" id="btn-to-admin">${ICONS.settings}<span>运营后台（演示）</span></button>` : ''}
+          <button class="btn-outline btn-sm" id="btn-back-console">${state.signedIn ? '返回控制台' : '登录控制台'}</button>
           ` : `
-          <button class="btn-outline btn-sm" id="btn-to-admin">${ICONS.settings}<span>运营后台（演示）</span></button>
-          <a class="btn-outline btn-sm preview-login-link" id="topbar-preview-login" href="${escHtml(loginEntryUrl.href)}" target="_blank" rel="noopener noreferrer">${ICONS.eye}预览登录页</a>
           <a class="nav-doc-btn" id="topbar-open-docs" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer" title="新标签页打开 API 文档">
             ${ICONS.book}
             <span>API 文档</span>
@@ -1063,6 +1015,129 @@
   }
 
   // ==================== RENDER: PUBLIC DOCS (/docs) ====================
+  function searchKey(value) {
+    return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  }
+
+  function indexSearchDoc(doc) {
+    // The inert template decodes entities without loading images or indexing HTML attributes.
+    const template = document.createElement('template');
+    if (doc.doc_mode !== 'external') template.innerHTML = getDocHtml(doc);
+    const content = template.content;
+    content.querySelectorAll('script,style,button,[hidden],.copy-code-btn').forEach(el => el.remove());
+    content.querySelectorAll('p,div,br,li,h1,h2,h3,h4,h5,h6,td,th,pre').forEach(el => el.after(' '));
+    const text = content.textContent.replace(/\s+/g, ' ').trim();
+    return { doc, title: searchKey(doc.title), text, body: searchKey(text) };
+  }
+
+  function searchSnippet(text, offset, length) {
+    // Map the compact match back to the original text, keeping parameter punctuation intact.
+    let start = 0, end = 0;
+    if (length) {
+      for (const part of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+        const size = searchKey(part[0]).length;
+        if (offset >= 0 && offset < size) start = part.index + offset;
+        if (offset + length <= size) {
+          end = part.index + offset + length;
+          break;
+        }
+        offset -= size;
+      }
+    }
+    const from = Math.max(0, start - 18);
+    const to = Math.max(from + 100, end);
+    return (from ? '…' : '') + escHtml(text.slice(from, start))
+      + (end ? `<mark>${escHtml(text.slice(start, end))}</mark>` : '')
+      + escHtml(text.slice(end, to)) + (text.length > to ? '…' : '');
+  }
+
+  function searchResults(index, query) {
+    const key = searchKey(query);
+    const terms = query.normalize('NFKC').replace(/(\p{Script=Han}+)/gu, ' $1 ')
+      .split(/[\s,、/:]+/).map(searchKey).filter(Boolean);
+    const matches = [];
+    for (const { doc, title, text, body } of index) {
+      const missing = terms.filter(term => !title.includes(term));
+      if (!missing.every(term => body.includes(term))) continue;
+      const phrase = body.indexOf(key);
+      const rank = title === key ? 0 : title.includes(key) ? 1 : !missing.length ? 2
+        : missing.length < terms.length ? 3 : phrase >= 0 ? 4 : 5;
+      const hit = !missing.length ? '' : phrase >= 0 ? key : missing[0];
+      matches.push({ doc, rank, snippet: searchSnippet(text, body.indexOf(hit), hit.length) });
+    }
+    if (!matches.length) return `<div class="search-empty">未找到与“${escHtml(query)}”匹配的已发布文档</div>`;
+    return matches.sort((a, b) => a.rank - b.rank).map(({ doc, snippet }, i) => {
+      const external = doc.doc_mode === 'external';
+      const attrs = external ? `data-open-ext="${escHtml(doc.external_url)}" data-ext-title="${escHtml(doc.title)}"`
+        : `data-search-pick="${escHtml(doc.id)}"`;
+      return `<div class="search-item" id="docs-result-${i}" role="option" ${attrs}>
+        <div class="search-item-title">${escHtml(doc.title)}</div>
+        <div class="search-item-snippet">${external ? '在新标签页打开外部文档 ' + ICONS.ext : snippet}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function bindDocsSearch(input, openExternal) {
+    const results = document.getElementById('docs-search-results');
+    let index, selected, composing = false;
+    function select(item) {
+      selected?.removeAttribute('aria-selected');
+      selected = item;
+      if (item) {
+        item.setAttribute('aria-selected', 'true');
+        input.setAttribute('aria-activedescendant', item.id);
+      } else input.removeAttribute('aria-activedescendant');
+    }
+
+    function refresh() {
+      state.searchQuery = input.value;
+      const query = input.value.trim();
+      const visible = Boolean(searchKey(query));
+      input.setAttribute('aria-expanded', String(visible));
+      results.hidden = !visible;
+      results.innerHTML = visible ? searchResults(index ||= getPublishedDocsOrdered().map(indexSearchDoc), query) : '';
+      results.scrollTop = 0;
+      select(results.querySelector('.search-item'));
+    }
+
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', () => { composing = false; refresh(); });
+    input.oninput = e => {
+      if (!composing && !e.isComposing && input.value !== state.searchQuery) refresh();
+    };
+    input.onkeydown = e => {
+      if (composing || e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        input.value = '';
+        refresh();
+      } else if (e.key === 'Enter' && selected) {
+        selected.click();
+      } else if (selected && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        select(e.key === 'ArrowDown' ? selected.nextElementSibling || results.firstElementChild
+          : selected.previousElementSibling || results.lastElementChild);
+        selected.scrollIntoView({ block: 'nearest' });
+      } else return;
+      e.preventDefault();
+    };
+    input.onblur = () => {
+      results.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      select(null);
+    };
+    input.onfocus = refresh;
+    results.onmousedown = e => e.preventDefault();
+    results.onmousemove = e => {
+      const item = e.target.closest('.search-item');
+      if (item && item !== selected) select(item);
+    };
+    results.onclick = e => {
+      const item = e.target.closest('.search-item');
+      if (item?.dataset.searchPick) openDocs(item.dataset.searchPick);
+      else if (item) openExternal(item);
+    };
+    if (input.value) refresh();
+  }
+
   function renderDocsView() {
     const publishedDocs = getPublishedDocsOrdered();
     const internalPublished = publishedDocs.filter((d) => d.doc_mode !== 'external');
@@ -1104,48 +1179,7 @@
       })
       .join('');
 
-    // Search results (published docs including external titles)
-    let searchDropdown = '';
-    const q = (state.searchQuery || '').trim().toLowerCase();
-    if (q) {
-      const matches = publishedDocs.filter((d) => {
-        const text = (d.content_html ? d.content_html.replace(/<[^>]+>/g, ' ') : d.content_md || '').toLowerCase();
-        return d.title.toLowerCase().includes(q) || text.includes(q);
-      });
-      searchDropdown = `
-        <div class="search-dropdown">
-          ${
-            matches.length
-              ? matches
-                  .map((m) => {
-                    if (m.doc_mode === 'external') {
-                      return `
-                        <div class="search-item" data-open-ext="${escHtml(m.external_url || '')}" data-ext-title="${escHtml(m.title)}">
-                          <div class="search-item-title" style="display:flex;align-items:center;justify-content:space-between;">
-                            <span>${escHtml(m.title)}</span>
-                            <span class="status-badge draft" style="font-size:10px;">外部文档 ↗</span>
-                          </div>
-                          <div class="search-item-snippet">点击新标签页跳转：${escHtml(m.external_url || '')}</div>
-                        </div>
-                      `;
-                    }
-                    const plain = (m.content_html ? m.content_html.replace(/<[^>]+>/g, ' ') : m.content_md || '')
-                      .replace(/[#*`>|_-]/g, ' ')
-                      .replace(/\s+/g, ' ')
-                      .trim();
-                    return `
-                      <div class="search-item" data-search-pick="${m.id}">
-                        <div class="search-item-title">${escHtml(m.title)}</div>
-                        <div class="search-item-snippet">${escHtml(plain.slice(0, 110))}...</div>
-                      </div>
-                    `;
-                  })
-                  .join('')
-              : `<div style="padding:16px;text-align:center;color:#90a1b9;font-size:12.5px;">未找到与“${escHtml(state.searchQuery)}”匹配的已发布文档</div>`
-          }
-        </div>
-      `;
-    }
+    const searchDropdown = '<div class="search-dropdown" id="docs-search-results" role="listbox" aria-label="搜索结果" hidden></div>';
 
     // Center & TOC
     let centerHtml = '';
@@ -1272,14 +1306,20 @@
 
   compactOpsScreen.onchange = (event) => setOpsCollapsed(event.matches);
 
+  // A published document can have an unpublished edit. Only this editor reads it.
+  function editableDoc(node) {
+    return node?.pending ? { ...node, ...node.pending } : node;
+  }
+
   function renderAdminView() {
-    const activeNode = state.docs.find((d) => d.id === state.activeAdminId) || state.docs.find((d) => d.node_type === 'doc') || null;
+    const selected = state.docs.find((d) => d.id === state.activeAdminId) || state.docs.find((d) => d.node_type === 'doc') || null;
+    const activeNode = editableDoc(selected);
     if (activeNode) state.activeAdminId = activeNode.id;
 
     const folders = getFolders();
     const treeHtml = folders
       .map((f) => {
-        const children = getChildren(f.id, false);
+        const children = getChildren(f.id, false).map(editableDoc);
         return `
           <div style="margin-bottom:8px;">
             <div class="admin-node-row ${activeNode && activeNode.id === f.id ? 'active' : ''}" draggable="true" data-drag-id="${f.id}" data-drag-type="folder" data-admin-select="${f.id}">
@@ -1305,7 +1345,7 @@
                     </div>
                     <div class="admin-node-actions">
                       ${d.doc_mode === 'external' ? `<span class="status-badge external">外链</span>` : ''}
-                      <span class="status-badge ${d.status}">${d.status === 'published' ? '已发布' : '草稿'}</span>
+                      <span class="status-badge ${d.pending ? 'draft' : d.status}">${d.pending ? '有草稿' : d.status === 'published' ? '已发布' : '草稿'}</span>
                       <button class="icon-mini-btn danger" title="删除文档" data-del-node="${d.id}">${ICONS.trash}</button>
                     </div>
                   </div>
@@ -1331,7 +1371,7 @@
           <div class="admin-meta-top">
             <div class="admin-meta-info">
               <span class="status-badge ${activeNode.status}" style="font-size:12px;padding:3px 10px;">
-                ${activeNode.status === 'published' ? '已发布（前台可见）' : '草稿（仅后台可见）'}
+                ${activeNode.pending ? '已发布 · 有草稿' : activeNode.status === 'published' ? '已发布' : '草稿'}
               </span>
               <span style="font-size:12px;color:#62748e;">
                 最后编辑：${escHtml(activeNode.updated_by)} · ${escHtml(activeNode.updated_at)}
@@ -1341,11 +1381,11 @@
               <button class="btn-outline btn-sm" id="btn-save-draft">保存草稿</button>
               ${
                 activeNode.status === 'published'
-                  ? `<button class="btn-danger-outline" id="btn-offline-doc">下线（隐藏）</button>`
+                  ? `<button class="btn-danger-outline" id="btn-offline-doc">下线</button>`
                   : ''
               }
               <button class="btn-primary" id="btn-publish-doc">
-                ${activeNode.status === 'published' ? '更新并发布（实时生效）' : '发布（实时生效）'}
+                ${activeNode.status === 'published' ? '更新并发布' : '发布'}
               </button>
             </div>
           </div>
@@ -1353,8 +1393,8 @@
             <div class="field-group">
               <label>文档类型</label>
               <select class="field-input" id="edit-doc-mode">
-                <option value="internal" ${!isExternal ? 'selected' : ''}>站内文档（自主编辑维护）</option>
-                <option value="external" ${isExternal ? 'selected' : ''}>外链跳转（外部团队维护）</option>
+                <option value="internal" ${!isExternal ? 'selected' : ''}>站内文档</option>
+                <option value="external" ${isExternal ? 'selected' : ''}>外链跳转</option>
               </select>
             </div>
             <div class="field-group">
@@ -1362,7 +1402,7 @@
               <select class="field-input" id="edit-parent">${folderOptions}</select>
             </div>
             <div class="field-group">
-              <label>${isExternal ? '外部跳转地址（客户点击将直接跳转）' : '对外访问链接（系统自动生成，无需手动填写）'}</label>
+              <label>${isExternal ? '外部跳转地址' : '对外访问链接'}</label>
               ${
                 isExternal
                   ? `<div style="display:flex;gap:6px;">
@@ -1382,14 +1422,10 @@
             ? `
               <div class="wysiwyg-scroll">
                 <div class="wysiwyg-paper" style="max-width:660px;">
-                  <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9999px;background:rgba(105,72,226,0.08);color:#6948e2;font-size:12px;font-weight:600;margin-bottom:14px;">外链跳转模式 · 无需维护正文</div>
-                  <div class="field-group" style="margin-bottom:16px;">
-                    <label>目录展示标题（模型名称）</label>
+                  <div class="field-group">
+                    <label>目录展示标题</label>
                     <input class="field-input" id="edit-title" value="${escHtml(activeNode.title)}" style="height:40px;font-size:15px;font-weight:700;" />
                   </div>
-                  <p style="font-size:13px;color:#62748e;line-height:1.7;">
-                    当前文档设置为<strong>「外链跳转」</strong>（适用于 MiniMax 等由外部产品经理/第三方维护的飞书文档）。在前台 <code>/docs</code> 左侧目录中将展示标题及外链图标 <code>↗</code>，客户点击后会直接新标签页打开上方配置的外部文档地址。
-                  </p>
                 </div>
               </div>
             `
@@ -1416,7 +1452,6 @@
                   <button class="toolbar-btn" id="btn-insert-image" title="在光标处插入本地图片">+ 插入图片</button>
                   <input type="file" id="hidden-image-input" accept="image/*" class="hidden" />
                 </div>
-                <span style="font-size:11.5px;color:#90a1b9;">所见即所得 · 支持导入 .md 与粘贴截图</span>
               </div>
               <div class="wysiwyg-scroll">
                 <div class="wysiwyg-paper">
@@ -1438,7 +1473,6 @@
               <label>目录名称</label>
               <input class="field-input" id="folder-edit-title" value="${escHtml(activeNode.title)}" />
             </div>
-            <p style="font-size:12px;color:#90a1b9;margin-bottom:16px;">提示：可直接在左侧目录树长按拖动调整目录顺序。</p>
             <div style="display:flex;gap:10px;">
               <button class="btn-primary" id="btn-save-folder" style="height:34px;border-radius:10px;">保存目录修改</button>
                   <button class="btn-outline" id="btn-add-doc-here">+ 在此目录下新建文档</button>
@@ -1479,28 +1513,19 @@
         <div class="ops-main">
           <header class="ops-topbar">
             <div class="ops-breadcrumb">内容管理<span>/</span><strong id="ops-current"></strong></div>
-            <span class="sso-pill"><span class="sso-dot"></span>已复用运营后台登录与权限</span>
             <button class="ops-account" popovertarget="ops-account-menu" aria-label="${OPERATIONS_EDITOR}">
               <span class="ops-avatar">${lineIcon('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/>')}</span>
               <span>${OPERATIONS_EDITOR}</span>${ICONS.chevronDown}
             </button>
             <div id="ops-account-menu" popover>
-              <button id="btn-admin-to-console">返回控制台</button>
+              <button id="btn-admin-to-console">${state.signedIn ? '返回控制台' : '登录控制台'}</button>
               <button id="btn-reset-demo">重置演示数据</button>
             </div>
           </header>
           <main class="ops-workspace">
             <section id="ops-docs" hidden>
               <div class="ops-heading">
-                <div>
-                  <h1>API 文档管理</h1>
-                  <p>维护模型接入文档、外链和目录顺序。</p>
-                </div>
-                <div class="ops-actions">
-                  <button class="btn-outline" id="btn-admin-to-docs">${ICONS.book}查看前台文档</button>
-                  <a class="btn-outline" id="admin-preview-login" href="${escHtml(loginEntryUrl.href)}" target="_blank" rel="noopener noreferrer">预览登录页 ${ICONS.ext}</a>
-                  <button class="btn-outline ops-notice" id="btn-notice-config">${ICONS.announce}<span>更新通知配置</span></button>
-                </div>
+                <h1>API 文档管理</h1>
               </div>
               <div class="admin-shell">
                 <aside class="admin-sidebar" aria-label="文档目录">
@@ -1508,7 +1533,6 @@
                     <button class="btn-outline btn-sm" id="btn-new-folder">${ICONS.plus}<span>新建目录</span></button>
                     <button class="btn-primary btn-sm" id="btn-new-doc">${ICONS.plus}<span>新建文档</span></button>
                   </div>
-                  <div class="admin-sort-hint">长按 ⋮⋮ 拖动目录或文档可调整顺序</div>
                   <div class="admin-tree-scroll">${treeHtml}</div>
                 </aside>
                 <section class="admin-editor-area">${editorHtml}</section>
@@ -1616,7 +1640,7 @@
     document.title = titles[state.view] ? titles[state.view] + ' · 日日新 SenseNova' : initialTitle;
     let body = '';
     if (state.view === 'console') body = renderConsoleView();
-    else if (state.view === 'login') body = renderLoginPreview();
+    else if (state.view === 'login') body = renderLoginView();
     else if (state.view === 'docs') body = renderDocsView();
     else if (state.view === 'updates') body = renderUpdatesView();
     else body = renderAdminView();
@@ -1626,17 +1650,24 @@
   }
 
   function bindEvents() {
-    document.getElementById('btn-notice-config')?.addEventListener('click', openNoticeSettings);
-    document.getElementById('demo-signin')?.addEventListener('click', () => openConsole());
-    if (state.view === 'login') updateLoginBanner();
-    // Copy code buttons everywhere
-    document.querySelectorAll('[data-copy-code]').forEach((btn) => {
-      btn.onclick = () => copyText(decodeURIComponent(btn.dataset.copyCode), '代码已复制到剪贴板');
+    document.getElementById('demo-signin')?.addEventListener('click', () => {
+      setDemoSession(true);
+      openConsole();
     });
-
-    // Jump doc links inside Markdown
-    document.querySelectorAll('[data-jump-doc]').forEach((a) => {
-      a.onclick = () => openDocs(a.dataset.jumpDoc);
+    if (state.view === 'login') updateLoginBanner();
+    // Imported and newly inserted blocks share the same actions as existing documents.
+    document.querySelectorAll('.md-body').forEach((body) => {
+      body.onclick = (event) => {
+        const copy = event.target.closest('.copy-code-btn');
+        const link = event.target.closest('[data-jump-doc]');
+        if (copy) {
+          const pre = copy.closest('.code-block-wrap')?.querySelector('pre');
+          if (pre) copyText(pre.innerText, '代码已复制到剪贴板');
+        } else if (link) {
+          event.preventDefault();
+          if (state.view === 'docs') openDocs(link.dataset.jumpDoc);
+        }
+      };
     });
 
     // Console events
@@ -1669,7 +1700,10 @@
     const backConsoleBtn = document.getElementById('btn-back-console');
     if (backConsoleBtn) backConsoleBtn.onclick = () => openConsole('keys');
     const toAdminBtn = document.getElementById('btn-to-admin');
-    if (toAdminBtn) toAdminBtn.onclick = () => openAdmin(state.activeDocId);
+    if (toAdminBtn) toAdminBtn.onclick = () => {
+      history.pushState(null, '', opsHash);
+      openAdmin(state.activeDocId);
+    };
 
     document.querySelectorAll('[data-toggle-folder]').forEach((btn) => {
       btn.onclick = () => {
@@ -1684,38 +1718,21 @@
       el.onclick = () => openDocs(el.dataset.selectDoc);
     });
 
-    // External link docs in /docs sidebar or search dropdown
-    document.querySelectorAll('[data-open-ext]').forEach((el) => {
-      el.onclick = () => {
-        const url = el.dataset.openExt;
-        const title = el.dataset.extTitle || '外部文档';
-        if (url) {
-          window.open(url, '_blank', 'noopener');
-          showToast(`已在新标签页打开外部文档「${title}」`);
-        } else {
-          showToast('该外链文档尚未配置跳转地址');
-        }
-      };
-    });
-
-    // Top search in /docs
-    const searchInput = document.getElementById('docs-search-input');
-    if (searchInput) {
-      searchInput.oninput = (e) => {
-        state.searchQuery = e.target.value;
-        const pos = e.target.selectionStart;
-        render();
-        const fresh = document.getElementById('docs-search-input');
-        if (fresh) {
-          fresh.focus();
-          fresh.setSelectionRange(pos, pos);
-        }
-      };
+    function openExternal(el) {
+      const url = el.dataset.openExt;
+      const title = el.dataset.extTitle || '外部文档';
+      if (url) {
+        window.open(url, '_blank', 'noopener');
+        showToast(`已在新标签页打开外部文档「${title}」`);
+      } else {
+        showToast('该外链文档尚未配置跳转地址');
+      }
     }
-
-    document.querySelectorAll('[data-search-pick]').forEach((el) => {
-      el.onclick = () => openDocs(el.dataset.searchPick);
+    document.querySelectorAll('[data-open-ext]').forEach(el => {
+      el.onclick = () => openExternal(el);
     });
+    const searchInput = document.getElementById('docs-search-input');
+    if (searchInput) bindDocsSearch(searchInput, openExternal);
 
     // Download .md button on /docs
     const downloadMdBtn = document.getElementById('btn-download-md');
@@ -1748,12 +1765,8 @@
     const docModeSelect = document.getElementById('edit-doc-mode');
     if (docModeSelect) {
       docModeSelect.onchange = () => {
-        const node = state.docs.find((d) => d.id === state.activeAdminId);
-        if (!node) return;
-        node.title = (document.getElementById('edit-title')?.value || '').trim() || node.title;
-        node.doc_mode = docModeSelect.value;
-        saveStorage(STORAGE_DOCS_KEY, state.docs);
-        render();
+        if (syncAdminDocFields(null)) render();
+        else docModeSelect.value = wysiwygEl ? 'internal' : 'external';
       };
     }
 
@@ -1766,36 +1779,37 @@
       };
     }
 
-    // Import .md file directly into WYSIWYG editor
+    // An import changes only the mounted editor. Published data changes on explicit publish.
     const importMdBtn = document.getElementById('btn-import-md');
     const hiddenMdInput = document.getElementById('hidden-md-input');
     if (importMdBtn && hiddenMdInput) {
       importMdBtn.onclick = () => hiddenMdInput.click();
-      hiddenMdInput.onchange = (e) => {
-        const file = e.target.files && e.target.files[0];
+      hiddenMdInput.onchange = async () => {
+        const file = hiddenMdInput.files[0];
         if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          let rawMd = String(reader.result || '').replace(/\r\n/g, '\n');
-          const node = state.docs.find((d) => d.id === state.activeAdminId);
-          if (!node) return;
-          const h1Match = rawMd.match(/^#\s+(.+)\n?/);
-          if (h1Match) {
-            node.title = h1Match[1].trim();
-            rawMd = rawMd.replace(/^#\s+.+\n?/, '').trim();
-          } else {
-            node.title = file.name.replace(/\.(md|markdown|txt)$/i, '');
-          }
-          node.content_md = rawMd;
-          node.content_html = renderMarkdown(rawMd).html;
-          node.updated_by = OPERATIONS_EDITOR;
-          node.updated_at = nowStr();
-          saveStorage(STORAGE_DOCS_KEY, state.docs);
-          showToast(`已成功导入「${file.name}」，检查后点击「发布」即可同步前台`);
-          render();
-        };
-        reader.readAsText(file, 'utf-8');
         hiddenMdInput.value = '';
+        importMdBtn.disabled = true;
+        try {
+          const { title, html, notes } = await readMarkdownFile(file);
+          if (!wysiwygEl?.isConnected) return;
+          const titleInput = document.getElementById('edit-title');
+          const before = { title: titleInput.value, html: wysiwygEl.innerHTML };
+          titleInput.value = title || file.name.replace(/\.(md|markdown|txt)$/i, '');
+          wysiwygEl.innerHTML = prepareEditorDocHtml({ content_html: html });
+          savedRange = null;
+          wysiwygEl.closest('.wysiwyg-scroll').scrollTop = 0;
+          const message = notes.length ? notes.join('。') : `已导入「${file.name}」，尚未发布`;
+          showToast(message, '撤销导入', () => {
+            if (!wysiwygEl?.isConnected) return;
+            titleInput.value = before.title;
+            wysiwygEl.innerHTML = before.html;
+            savedRange = null;
+          });
+        } catch (error) {
+          showToast(error.message || '导入失败，已保留原内容。');
+        } finally {
+          importMdBtn.disabled = false;
+        }
       };
     }
 
@@ -1829,11 +1843,6 @@
       });
     }
 
-    const adminToDocs = document.getElementById('btn-admin-to-docs');
-    if (adminToDocs) adminToDocs.onclick = () => {
-      const doc = getPublishedDocsOrdered().find((item) => item.id === state.activeAdminId);
-      window.open(noticeUrl(doc) || docsEntryUrl.href, '_blank', 'noopener,noreferrer');
-    };
     const adminToConsole = document.getElementById('btn-admin-to-console');
     if (adminToConsole) adminToConsole.onclick = () => openConsole('keys');
 
@@ -1931,24 +1940,6 @@
         render();
       };
     });
-
-    // Live Markdown preview in Admin
-    const mdTextarea = document.getElementById('edit-md-textarea');
-    const titleInput = document.getElementById('edit-title');
-    if (mdTextarea) {
-      mdTextarea.oninput = () => {
-        const previewBody = document.getElementById('preview-md-body');
-        if (previewBody) {
-          previewBody.innerHTML = renderMarkdown(mdTextarea.value).html;
-        }
-      };
-    }
-    if (titleInput) {
-      titleInput.oninput = () => {
-        const previewTitle = document.getElementById('preview-title');
-        if (previewTitle) previewTitle.textContent = titleInput.value;
-      };
-    }
 
     // Drag-and-drop sorting in Admin tree
     let draggedId = null;
@@ -2146,7 +2137,7 @@
         } else if (cmd === 'codeBlock') {
           const sample = `from openai import OpenAI\nprint("Hello SenseNova TokenHub")`;
           insertHtmlAtCursor(
-            `<div class="code-block-wrap"><div class="code-block-header" contenteditable="false"><span>python</span><button class="copy-code-btn" data-copy-code="${encodeURIComponent(sample)}">${ICONS.copy}<span>复制</span></button></div><pre class="code-block-pre" contenteditable="true">${escHtml(sample)}</pre></div><p><br/></p>`,
+            `<div class="code-block-wrap"><div class="code-block-header" contenteditable="false"><span>python</span><button class="copy-code-btn">${ICONS.copy}<span>复制</span></button></div><pre class="code-block-pre" contenteditable="true">${escHtml(sample)}</pre></div><p><br/></p>`,
             true
           );
         }
@@ -2202,28 +2193,48 @@
     const syncAdminDocFields = (targetStatus) => {
       const node = state.docs.find((d) => d.id === state.activeAdminId);
       if (!node || node.node_type !== 'doc') return null;
-      node.title = (document.getElementById('edit-title')?.value || '').trim() || '未命名文档';
-      node.parent_id = document.getElementById('edit-parent')?.value || node.parent_id;
-      node.doc_mode = document.getElementById('edit-doc-mode')?.value || node.doc_mode || 'internal';
-      if (node.doc_mode === 'external') {
-        node.external_url = (document.getElementById('edit-external-url')?.value || '').trim();
-      } else if (wysiwygEl) {
-        node.content_html = wysiwygEl.innerHTML;
+      const changes = {
+        ...node.pending,
+        title: document.getElementById('edit-title').value.trim() || '未命名文档',
+        doc_mode: docModeSelect.value,
+        updated_by: OPERATIONS_EDITOR,
+        updated_at: nowStr()
+      };
+      const parent = document.getElementById('edit-parent').value;
+      if (parent && parent !== node.parent_id) changes.parent_id = parent;
+      else delete changes.parent_id;
+      const ext = document.getElementById('edit-external-url');
+      if (ext) changes.external_url = ext.value.trim();
+      if (wysiwygEl) {
+        const clean = wysiwygEl.cloneNode(true);
+        clean.querySelectorAll('[contenteditable]').forEach(el => el.removeAttribute('contenteditable'));
+        clean.querySelectorAll('[data-copy-code]').forEach(el => el.removeAttribute('data-copy-code'));
+        const liveCode = wysiwygEl.querySelectorAll('.code-block-pre');
+        clean.querySelectorAll('.code-block-pre').forEach((pre, i) => { pre.textContent = liveCode[i].innerText; });
+        changes.content_html = clean.innerHTML;
+        changes.content_md = undefined;
       }
-      node.updated_by = OPERATIONS_EDITOR;
-      node.updated_at = nowStr();
-      if (targetStatus) {
-        node.status = targetStatus;
-        if (targetStatus === 'published') node.published_at = nowStr();
+      let next;
+      if (!targetStatus && node.status === 'published') {
+        next = { ...node, pending: changes };
+      } else {
+        next = { ...node, ...changes, status: targetStatus || 'draft' };
+        delete next.pending;
+        if (targetStatus === 'published') next.published_at = changes.updated_at;
       }
-      saveStorage(STORAGE_DOCS_KEY, state.docs);
-      return node;
+      const docs = state.docs.map(d => d === node ? next : d);
+      if (!saveStorage(STORAGE_DOCS_KEY, docs)) {
+        showToast('保存失败，请检查浏览器存储空间。当前编辑内容已保留。');
+        return null;
+      }
+      state.docs = docs;
+      return next;
     };
 
     const saveDraftBtn = document.getElementById('btn-save-draft');
     if (saveDraftBtn) {
       saveDraftBtn.onclick = () => {
-        syncAdminDocFields(null);
+        if (!syncAdminDocFields(null)) return;
         showToast('草稿已保存');
         render();
       };
@@ -2236,7 +2247,7 @@
         if (node) {
           state.activeDocId = node.id;
           state.expandedFolders.add(node.parent_id);
-          showToast('发布成功！前台 /docs 已秒级生效', '立即前往前台查看 →', () => openDocs(node.id));
+          showToast('文档已发布', '查看文档 →', () => openDocs(node.id));
           render();
         }
       };
@@ -2245,8 +2256,8 @@
     const offlineBtn = document.getElementById('btn-offline-doc');
     if (offlineBtn) {
       offlineBtn.onclick = () => {
-        syncAdminDocFields('draft');
-        showToast('文档已下线回草稿，前台 /docs 已立即隐藏', '前往前台验证 →', () => openDocs());
+        if (!syncAdminDocFields('draft')) return;
+        showToast('文档已下线，已保留为草稿');
         render();
       };
     }
@@ -2332,5 +2343,6 @@
     if (state.view === 'login') updateLoginBanner();
     if (state.view === 'updates' && [STORAGE_UPDATES_KEY, STORAGE_DOCS_KEY, null].includes(event.key)) render();
   });
+  try { state.signedIn = sessionStorage.getItem(DEMO_SESSION_KEY) === '1'; } catch {}
   renderRoute();
 })();
