@@ -2,19 +2,6 @@
   const STORAGE_DOCS_KEY = 'sensenova_tokenhub_docs_v5';
   const STORAGE_KEYS_KEY = 'sensenova_tokenhub_keys_v1';
   const STORAGE_NOTICE_KEY = 'sensenova_tokenhub_login_notice_v1';
-  const STORAGE_UPDATES_KEY = 'sensenova_tokenhub_updates_v1';
-  const DEFAULT_UPDATES = [
-    {
-      id: 'release-deepseek', title: 'DeepSeek-V4.1-Flash 正式上线',
-      content: '新模型支持 1M 上下文与 Agent 工具调用。可在 API 文档中查看接入方式、请求参数和调用示例。',
-      targetId: 'doc-deepseek', status: 'published', publishedAt: '2026-10-26 11:35', updatedAt: '2026-10-26 11:35'
-    },
-    {
-      id: 'release-glm', title: '新增 GLM-5.3 接入说明',
-      content: 'GLM-5.3 的接口地址、鉴权方式和多轮对话示例已整理到 API 文档中。',
-      targetId: 'doc-glm', status: 'published', publishedAt: '2026-10-10 10:00', updatedAt: '2026-10-10 10:00'
-    }
-  ];
   const DISMISSED_NOTICE_KEY = 'sensenova_tokenhub_dismissed_notice_v1';
   const DEMO_SESSION_KEY = 'sensenova_tokenhub_demo_session_v1';
   const DEFAULT_NOTICE = {
@@ -30,9 +17,8 @@
   const loginEntryUrl = new URL('#/login', docsEntryUrl);
   const consoleHash = '#/console';
   const opsHash = '#/ops/api-docs';
-  const updatesAdminHash = '#/ops/updates';
-  const updatesUrl = new URL('#/updates', docsEntryUrl);
-  const publicUpdateUrl = (item) => updatesUrl.href + '/' + encodeURIComponent(item.id);
+  const announcementsHash = '#/ops/announcements';
+  const TEXT_ONLY = 'text-only';
   const publicDocUrl = (doc) => docsEntryUrl.href + '/' + encodeURIComponent(doc.slug);
 
   const LOGO_SVG = `
@@ -311,9 +297,8 @@
     consoleTab: 'keys', // 'keys' | 'usage' | 'details'
     apiKeys: loadStorage(STORAGE_KEYS_KEY, window.INITIAL_API_KEYS),
     docs: loadStorage(STORAGE_DOCS_KEY, window.INITIAL_DOC_NODES),
-    notice: loadStorage(STORAGE_NOTICE_KEY, DEFAULT_NOTICE),
+    notice: loadNotice(),
     opsSection: 'docs',
-    updates: loadStorage(STORAGE_UPDATES_KEY, DEFAULT_UPDATES),
     activeDocId: null, // renderDocsView selects the first published internal document.
     activeAdminId: 'doc-deepseek',
     expandedFolders: new Set(['folder-models']),
@@ -385,18 +370,13 @@
 
   function renderRoute() {
     const hash = window.location.hash;
-    document.querySelector('.notice-drawer[open]')?.close();
     state.modal = null;
     if (hash === consoleHash) {
       openConsole();
-    } else if (hash === opsHash || hash === updatesAdminHash) {
-      const section = hash === updatesAdminHash ? 'updates' : 'docs';
+    } else if (hash === opsHash || hash === announcementsHash || hash === '#/ops/updates') {
+      const section = hash === opsHash ? 'docs' : 'announcements';
       if (state.view === 'admin') showOpsSection(section);
       else openAdmin(null, section);
-    } else if (hash === updatesUrl.hash || hash.startsWith(updatesUrl.hash + '/')) {
-      state.view = 'updates';
-      render();
-      window.scrollTo(0, 0);
     } else if (hash === docsEntryUrl.hash || hash.startsWith(docsEntryUrl.hash + '/')) {
       const requested = getPublishedDocsOrdered().find((doc) =>
         doc.doc_mode !== 'external' && hash === docsEntryUrl.hash + '/' + encodeURIComponent(doc.slug)
@@ -442,7 +422,7 @@
 
   function openAdmin(nodeId, section = 'docs') {
     state.opsSection = section;
-    setRoute(section === 'updates' ? updatesAdminHash : opsHash);
+    setRoute(section === 'announcements' ? announcementsHash : opsHash);
     state.view = 'admin';
     if (nodeId && state.docs.some((d) => d.id === nodeId)) {
       state.activeAdminId = nodeId;
@@ -464,7 +444,6 @@
   // ==================== LOGIN & ANNOUNCEMENTS ====================
   function noticeUrl(doc) {
     if (!doc || doc.status !== 'published') return '';
-    if (doc.kind === 'update') return publicUpdateUrl(doc);
     if (doc.doc_mode !== 'external') return publicDocUrl(doc);
     try {
       const url = new URL(doc.external_url);
@@ -474,9 +453,20 @@
     }
   }
 
+  function loadNotice() {
+    const notice = loadStorage(STORAGE_NOTICE_KEY, DEFAULT_NOTICE);
+    if (!notice?.targetId?.startsWith('release-')) return notice;
+    // Legacy banners keep their wording and use the original linked document if available.
+    const legacy = loadStorage('sensenova_tokenhub_updates_v1', [
+      { id: 'release-deepseek', targetId: 'doc-deepseek' },
+      { id: 'release-glm', targetId: 'doc-glm' }
+    ]);
+    const linked = legacy.find(item => item.id === notice.targetId);
+    return { ...notice, targetId: linked?.targetId || TEXT_ONLY };
+  }
+
   function noticeTargets() {
-    return getPublishedDocsOrdered().filter(noticeUrl)
-      .concat(publishedUpdates().map(item => ({ ...item, kind: 'update' })));
+    return getPublishedDocsOrdered().filter(noticeUrl);
   }
 
   function renderLoginView() {
@@ -503,7 +493,6 @@
               <a class="login-docs-link" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer">
                 ${ICONS.book} 查看 API 文档 ${ICONS.ext}
               </a>
-              <a class="login-docs-link" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">更新日志 ${ICONS.ext}</a>
             </nav>
           </div>
         </section>
@@ -521,16 +510,13 @@
     const notice = state.notice;
     const doc = noticeTargets().find((item) => item.id === notice?.targetId);
     const url = noticeUrl(doc);
-    if (!notice?.enabled || !notice.message?.trim() || dismissedRevision === notice.revision || !url) {
+    if (!notice?.enabled || !notice.message?.trim() || dismissedRevision === notice.revision || (!url && notice.targetId !== TEXT_ONLY)) {
       region.replaceChildren();
       return;
     }
     region.innerHTML = `
       <aside class="login-banner" aria-label="登录页公告">
-        <div class="notice-message">${ICONS.announce}<span>${escHtml(notice.message)}</span></div>
-        <a class="notice-details" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">
-          点击查看详情 ${ICONS.ext}
-        </a>
+        ${noticeContent(notice.message, url)}
         <button class="notice-close" aria-label="关闭本条公告" title="关闭本条公告">×</button>
       </aside>
     `;
@@ -541,337 +527,101 @@
     };
   }
 
-  // Keep the editor mounted so opening, cancelling or saving never resets a draft.
-  function openNoticeSettings() {
-    const config = state.notice;
-    const targets = noticeTargets();
-    const dialog = document.createElement('dialog');
-    dialog.className = 'notice-drawer';
-    dialog.setAttribute('aria-labelledby', 'notice-settings-title');
-    dialog.innerHTML = `
-      <form class="notice-form">
-        <header class="notice-form-head">
-          <h2 id="notice-settings-title">公告管理</h2>
-          <button type="button" class="notice-close" aria-label="关闭配置" data-cancel>×</button>
-        </header>
-        <div class="notice-form-body">
-          <label class="notice-toggle-row">
-            <span>在登录页顶部展示公告</span>
-            <input type="checkbox" id="notice-enabled" role="switch" ${config.enabled ? 'checked' : ''}>
-          </label>
-          <div class="field-group">
-            <label for="notice-message">公告文案</label>
-            <textarea class="field-input" id="notice-message" placeholder="填写模型上线、服务异常或系统维护等公告" rows="4">${escHtml(config.message)}</textarea>
-          </div>
-          <div class="field-group">
-            <label for="notice-target">公告详情跳转目标</label>
-            <select class="field-input" id="notice-target">
-              <option value="">${targets.length ? '请选择已发布的更新日志、文档或外链' : '暂无已发布内容'}</option>
-              ${['更新日志', 'API 文档及外链'].map(label => {
-                const group = targets.filter(doc => (doc.kind === 'update') === (label === '更新日志'));
-                if (!group.length) return '';
-                return `<optgroup label="${label}">${group.map(doc => `
-                  <option value="${escHtml(doc.id)}" ${doc.id === config.targetId ? 'selected' : ''}>
-                    ${escHtml(doc.title)}${doc.doc_mode === 'external' ? '（外链 ↗）' : ''}
-                  </option>
-                `).join('')}</optgroup>`;
-              }).join('')}
-            </select>
-            <p class="notice-hint" id="notice-target-hint"></p>
-          </div>
-          <section class="notice-preview-section">
-            <h3>登录页公告预览</h3>
-            <div class="notice-mini-banner">
-              <div class="notice-message">${ICONS.announce}<span></span></div>
-              <a class="notice-details" target="_blank" rel="noopener noreferrer">点击查看详情 ${ICONS.ext}</a>
-            </div>
-            <p class="notice-hint" id="notice-preview-hint"></p>
-          </section>
-          <p class="notice-error" role="alert"></p>
+  function noticeContent(message, url) {
+    return `<div class="notice-message">${ICONS.announce}<span>${escHtml(message)}</span></div>
+      ${url ? `<a class="notice-details" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">
+        点击查看详情 ${ICONS.ext}
+      </a>` : ''}`;
+  }
+
+  function renderAnnouncements() {
+    const notice = state.notice;
+    return `
+      <div class="ops-heading"><h1>公告管理</h1></div>
+      <form class="notice-form" aria-label="登录页顶部公告">
+        <label class="notice-toggle-row">
+          <span>登录页顶部公告</span>
+          <input type="checkbox" id="notice-enabled" role="switch" ${notice.enabled ? 'checked' : ''}>
+        </label>
+        <div class="field-group">
+          <label for="notice-message">公告文案</label>
+          <textarea class="field-input" id="notice-message" placeholder="填写模型上线、服务异常或系统维护公告" rows="3">${escHtml(notice.message)}</textarea>
         </div>
+        <div class="field-group">
+          <label for="notice-target">详情链接</label>
+          <select class="field-input" id="notice-target">
+            <option value="" disabled>请选择已发布文档或仅展示文案</option>
+            <option value="${TEXT_ONLY}" ${notice.targetId === TEXT_ONLY ? 'selected' : ''}>仅展示文案</option>
+            ${noticeTargets().map(doc => `
+              <option value="${escHtml(doc.id)}" ${doc.id === notice.targetId ? 'selected' : ''}>
+                ${escHtml(doc.title)}${doc.doc_mode === 'external' ? '（外链 ↗）' : ''}
+              </option>`).join('')}
+          </select>
+        </div>
+        <section class="notice-preview-section">
+          <h2>横幅预览</h2>
+          <div class="notice-preview"></div>
+        </section>
+        <p class="notice-error" role="alert"></p>
         <footer class="notice-form-foot">
-          <button type="button" class="btn-outline" data-cancel>取消</button>
           <button type="submit" class="btn-primary">保存并生效</button>
         </footer>
-      </form>
-    `;
-    document.body.appendChild(dialog);
-    const form = dialog.querySelector('form');
+      </form>`;
+  }
+
+  function bindAnnouncements() {
+    const form = document.querySelector('#ops-announcements .notice-form');
     const enabled = form.querySelector('#notice-enabled');
     const message = form.querySelector('#notice-message');
     const target = form.querySelector('#notice-target');
     const error = form.querySelector('.notice-error');
-    const targetHint = form.querySelector('#notice-target-hint');
-    const details = form.querySelector('.notice-details');
-    const selectedDoc = () => targets.find((item) => item.id === target.value);
-    function preview() {
+    const preview = form.querySelector('.notice-preview');
+    target.value = state.notice.targetId || '';
+    const linkedUrl = () => noticeUrl(noticeTargets().find(doc => doc.id === target.value));
+
+    function refreshPreview() {
       error.textContent = '';
-      const doc = selectedDoc();
-      targetHint.textContent = !doc
-        ? (targets.length ? '请选择有效目标。草稿和已下线的内容不会出现在列表中。' : '请先发布文档或更新日志。')
-        : doc.doc_mode === 'external'
-          ? '在新标签页打开外链，阅读权限由目标网站决定。'
-          : `在新标签页免登录查看${doc.kind === 'update' ? '更新日志' : '文档'}。目标下线或删除后，横幅自动隐藏。`;
-      if (doc) details.href = noticeUrl(doc);
-      else details.removeAttribute('href');
-      form.querySelector('.notice-message span').textContent = message.value.trim() || '输入公告文案后在此预览';
-      form.querySelector('#notice-preview-hint').textContent = !enabled.checked
-        ? '保存后，登录页将隐藏这条公告。'
-        : doc && message.value.trim() ? '保存后，登录页将立即展示这条公告。' : '填写文案并选定跳转目标后即可开启公告。';
+      const text = message.value.trim();
+      const href = linkedUrl();
+      const missing = target.value !== TEXT_ONLY && !href;
+      const status = !enabled.checked ? '公告已关闭' : !text ? '请输入公告文案' : missing ? '请重新选择详情链接' : '';
+      preview.classList.toggle('notice-mini-banner', !status);
+      if (status) preview.textContent = status;
+      else preview.innerHTML = noticeContent(text, href);
     }
-    form.oninput = preview;
+    form.oninput = refreshPreview;
     form.onsubmit = (event) => {
       event.preventDefault();
       const text = message.value.trim();
       if (enabled.checked && !text) {
-        error.textContent = '开启公告前，请填写公告文案。';
+        error.textContent = '请填写公告文案。';
         message.focus();
         return;
       }
-      if (enabled.checked && !selectedDoc()) {
-        error.textContent = '开启公告前，请选择已发布的更新日志、文档或外链。';
+      if (enabled.checked && target.value !== TEXT_ONLY && !linkedUrl()) {
+        error.textContent = '请选择已发布的文档，或选择「仅展示文案」。';
         target.focus();
         return;
       }
-      const unchanged = config.enabled === enabled.checked && config.message === text && config.targetId === target.value;
-      const next = {
-        enabled: enabled.checked,
-        message: text,
-        targetId: target.value,
-        revision: unchanged ? config.revision : String(Date.now())
-      };
+      const current = state.notice;
+      const next = { enabled: enabled.checked, message: text, targetId: target.value };
+      const unchanged = Object.keys(next).every(key => current[key] === next[key]);
+      next.revision = unchanged ? current.revision : String(Date.now());
       if (!saveStorage(STORAGE_NOTICE_KEY, next)) {
         error.textContent = '保存失败，请检查浏览器是否允许本地存储。';
         return;
       }
       state.notice = next;
-      dialog.close();
+      message.value = text;
+      refreshPreview();
       showToast(next.enabled ? '公告已保存，登录页已同步' : '已关闭登录页公告');
     };
-    dialog.querySelectorAll('[data-cancel]').forEach((btn) => btn.onclick = () => dialog.close());
-    dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };
-    dialog.onclose = () => dialog.remove();
-    preview();
-    dialog.showModal();
-  }
-
-  // ==================== PRODUCT UPDATES ====================
-  function publishedUpdates() {
-    return state.updates.filter(item => item.status === 'published')
-      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-  }
-
-  function renderUpdatesView() {
-    const hash = window.location.hash;
-    const single = hash !== updatesUrl.hash;
-    const entries = publishedUpdates().filter(item => !single || new URL(publicUpdateUrl(item)).hash === hash);
-    const docs = getPublishedDocsOrdered();
-    return `
-      ${renderConsoleTopbar()}
-      <main class="updates-reader">
-        ${single ? `<a href="${escHtml(updatesUrl.href)}">← 全部更新日志</a>` : '<h1>更新日志</h1>'}
-        ${entries.map(item => {
-          const doc = docs.find(entry => entry.id === item.targetId);
-          const href = noticeUrl(doc);
-          return `
-            <article>
-              <time>${escHtml(item.publishedAt.slice(0, 10))}</time>
-              <h2><a href="${escHtml(publicUpdateUrl(item))}">${escHtml(item.title)}</a></h2>
-              <p>${escHtml(item.content)}</p>
-              ${href ? `<a class="update-related" href="${escHtml(href)}" target="_blank" rel="noopener noreferrer">
-                ${ICONS.book} ${escHtml(doc.title)} ${ICONS.ext}
-              </a>` : ''}
-            </article>`;
-        }).join('') || `<p class="updates-empty">${single ? '这条更新日志已下线或不存在。' : '暂无已发布的更新日志。'}</p>`}
-      </main>`;
-  }
-
-  function renderUpdatesAdmin() {
-    return `
-      <div class="ops-heading">
-        <h1>更新日志</h1>
-        <div class="ops-actions">
-          <a class="btn-outline" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">查看前台日志 ${ICONS.ext}</a>
-          <button id="update-notice" class="btn-outline ops-notice">${ICONS.announce}公告管理</button>
-          <button id="new-update" class="btn-primary">${ICONS.plus}新建日志</button>
-        </div>
-      </div>
-      <div class="updates-card">
-        <div class="updates-filters">
-          <div id="updates-status" role="group" aria-label="更新日志状态">
-            <button data-status="all" aria-pressed="true">全部</button>
-            <button data-status="published" aria-pressed="false">已发布</button>
-            <button data-status="draft" aria-pressed="false">草稿</button>
-          </div>
-          <label class="updates-search">${ICONS.search}<input type="search" id="updates-query" placeholder="搜索日志标题或内容" aria-label="搜索日志标题或内容"></label>
-        </div>
-        <div class="updates-table-scroll">
-          <table class="updates-table">
-            <thead><tr><th>日志标题</th><th>关联文档</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
-            <tbody id="updates-rows"></tbody>
-          </table>
-        </div>
-        <div id="updates-total" aria-live="polite"></div>
-      </div>`;
-  }
-
-  function refreshUpdateRows() {
-    const status = document.querySelector('#updates-status [aria-pressed="true"]').dataset.status;
-    const query = document.getElementById('updates-query').value.trim().toLowerCase();
-    const entries = state.updates.filter(item =>
-      (status === 'all' || item.status === status) &&
-      (!query || [item.title, item.content].some(text => text.toLowerCase().includes(query)))
-    );
-    const docs = getPublishedDocsOrdered();
-    document.getElementById('updates-rows').innerHTML = entries.map(item => {
-      const doc = docs.find(entry => entry.id === item.targetId);
-      const url = noticeUrl(doc);
-      const live = item.status === 'published';
-      return `
-        <tr data-update-id="${escHtml(item.id)}">
-          <td>
-            <strong title="${escHtml(item.title)}">${live
-              ? `<a href="${escHtml(publicUpdateUrl(item))}" target="_blank" rel="noopener noreferrer">${escHtml(item.title)}</a>`
-              : escHtml(item.title)}</strong>
-            <small>${escHtml(item.content)}</small>
-          </td>
-          <td>${url ? `<a href="${escHtml(url)}" title="${escHtml(doc.title)}" target="_blank" rel="noopener noreferrer">${escHtml(doc.title)} ${ICONS.ext}</a>` : (item.targetId ? '文档已失效' : '—')}</td>
-          <td><span class="update-status ${live ? 'live' : ''}">${live ? '已发布' : '草稿'}</span></td>
-          <td>${escHtml(item.updatedAt)}</td>
-          <td>
-            <button data-action="edit">编辑</button>
-            <button data-action="toggle">${live ? '下线' : '发布'}</button>
-            <button data-action="delete">删除</button>
-          </td>
-        </tr>`;
-    }).join('') || `<tr><td colspan="5" class="updates-empty">${query || status !== 'all' ? '没有匹配的更新日志' : '暂无更新日志，点击「新建日志」添加第一条。'}</td></tr>`;
-    document.getElementById('updates-total').textContent = `共 ${entries.length} 条`;
-  }
-
-  function saveUpdate(item, remove = false, resetFilters = false) {
-    const next = state.updates.filter(entry => entry.id !== item.id);
-    if (!remove) {
-      const now = nowStr();
-      next.unshift({ ...item, updatedAt: now, publishedAt: item.status === 'published' ? item.publishedAt || now : '' });
-    }
-    if (!saveStorage(STORAGE_UPDATES_KEY, next)) return false;
-    state.updates = next;
-    if (resetFilters) {
-      document.getElementById('updates-query').value = '';
-      setUpdateFilter('all');
-    }
-    refreshUpdateRows();
-    showToast(remove ? '更新日志已删除' : item.status === 'published' ? '更新日志已发布' : '更新日志已保存为草稿');
-    return true;
-  }
-
-  function openUpdateForm(item) {
-    const dialog = document.createElement('dialog');
-    const published = item?.status === 'published';
-    const docs = getPublishedDocsOrdered().filter(noticeUrl);
-    dialog.className = 'notice-drawer update-drawer';
-    dialog.setAttribute('aria-labelledby', 'update-form-title');
-    dialog.innerHTML = `
-      <form class="notice-form">
-        <header class="notice-form-head">
-          <h2 id="update-form-title">${item ? '编辑' : '新建'}日志</h2>
-          <button type="button" class="notice-close" aria-label="关闭编辑" data-cancel>×</button>
-        </header>
-        <div class="notice-form-body">
-          <div class="field-group">
-            <label for="update-title">日志标题</label>
-            <input id="update-title" name="title" class="field-input" placeholder="输入更新标题" value="${escHtml(item?.title)}" required>
-          </div>
-          <div class="field-group">
-            <label for="update-content">更新内容</label>
-            <textarea id="update-content" name="content" class="field-input" placeholder="说明本次更新的内容和影响" required>${escHtml(item?.content)}</textarea>
-          </div>
-          <div class="field-group">
-            <label for="update-doc">关联 API 文档（选填）</label>
-            <select id="update-doc" name="doc" class="field-input">
-              <option value="">不关联文档</option>
-              ${docs.map(doc => `<option value="${escHtml(doc.id)}" ${doc.id === item?.targetId ? 'selected' : ''}>${escHtml(doc.title)}${doc.doc_mode === 'external' ? '（外链）' : ''}</option>`).join('')}
-            </select>
-            <p class="notice-hint">${item?.targetId && !docs.some(doc => doc.id === item.targetId) ? '原关联文档已下线或删除，请重新选择。' : '关联后，读者可在日志末尾直接打开文档。'}</p>
-          </div>
-          <p class="notice-error" role="alert"></p>
-        </div>
-        <footer class="notice-form-foot">
-          <button type="button" class="btn-outline" data-cancel>取消</button>
-          ${published ? '' : '<button type="submit" class="btn-outline" value="draft">保存草稿</button>'}
-          <button type="submit" class="btn-primary" value="published">${published ? '更新发布' : '发布日志'}</button>
-        </footer>
-      </form>`;
-    document.body.appendChild(dialog);
-    const form = dialog.querySelector('form');
-    dialog.querySelectorAll('[data-cancel]').forEach(btn => btn.onclick = () => dialog.close());
-    dialog.onclose = () => dialog.remove();
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      const error = form.querySelector('.notice-error');
-      const fields = new FormData(form);
-      const title = fields.get('title').trim();
-      const content = fields.get('content').trim();
-      if (!title || !content) {
-        error.textContent = '请填写日志标题和更新内容。';
-        return;
-      }
-      if (item && !state.updates.includes(item)) {
-        error.textContent = '日志已在其他页面变更，请重新打开后编辑。';
-        return;
-      }
-      const next = {
-        ...item, id: item?.id || 'release-' + Date.now(), title, content,
-        targetId: fields.get('doc'), status: event.submitter?.value || (published ? 'published' : 'draft')
-      };
-      if (!saveUpdate(next, false, true)) {
-        error.textContent = '保存失败，请检查浏览器是否允许本地存储。';
-        return;
-      }
-      dialog.close();
-    };
-    dialog.showModal();
-  }
-
-  function setUpdateFilter(status) {
-    document.querySelectorAll('#updates-status button').forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.status === status));
-    });
-  }
-
-  function bindUpdatesAdmin() {
-    document.getElementById('new-update').onclick = () => openUpdateForm();
-    document.getElementById('update-notice').onclick = openNoticeSettings;
-    document.getElementById('updates-query').oninput = refreshUpdateRows;
-    document.querySelectorAll('#updates-status button').forEach(button => button.onclick = () => {
-      setUpdateFilter(button.dataset.status);
-      refreshUpdateRows();
-    });
-    document.getElementById('updates-rows').onclick = event => {
-      const button = event.target.closest('[data-action]');
-      if (!button) return;
-      const item = state.updates.find(entry => entry.id === button.closest('tr').dataset.updateId);
-      if (!item) return;
-      if (button.dataset.action === 'edit') return openUpdateForm(item);
-      const remove = button.dataset.action === 'delete';
-      const live = item.status === 'published';
-      const warning = live && state.notice.enabled && state.notice.targetId === item.id ? '登录页对应公告将同时隐藏。' : '';
-      if ((remove || live) && !window.confirm(`确认${remove ? '删除' : '下线'}「${item.title}」？${warning}`)) return;
-      if (!saveUpdate({ ...item, status: live ? 'draft' : 'published' }, remove)) {
-        showToast('保存失败，请检查浏览器本地存储');
-      }
-    };
-    refreshUpdateRows();
+    refreshPreview();
   }
 
   // ==================== RENDER: CONSOLE ====================
   function renderConsoleTopbar(searchDropdown = '') {
-    const reading = state.view === 'docs' || state.view === 'updates';
-    const nav = `
-      <nav class="read-nav" aria-label="企业控制台公开内容">
-        <a href="${escHtml(docsEntryUrl.href)}" ${state.view === 'docs' ? 'aria-current="page"' : ''}>API 文档</a>
-        <a href="${escHtml(updatesUrl.href)}" ${state.view === 'updates' ? 'aria-current="page"' : ''}>更新日志</a>
-      </nav>`;
+    const reading = state.view === 'docs';
     return `
       <header class="topbar ${reading ? 'reading-bar' : 'console-bar'}">
         <div class="topbar-left">
@@ -882,10 +632,9 @@
               <span class="brand-sub">sensenova</span>
             </div>
           </div>
-          <span class="context-pill">企业控制台</span>
-          ${reading ? nav : ''}
+          <span class="context-pill">${reading ? 'API 文档' : '企业控制台'}</span>
         </div>
-        ${state.view === 'docs' ? `
+        ${reading ? `
         <div class="topbar-center">
           <div class="search-box">
             <span class="search-icon">${ICONS.search}</span>
@@ -896,7 +645,7 @@
         ` : ''}
         <div class="topbar-right">
           ${reading ? `
-          ${state.view === 'docs' ? `<button class="btn-outline btn-sm" id="btn-to-admin">${ICONS.settings}<span>运营后台（演示）</span></button>` : ''}
+          <button class="btn-outline btn-sm" id="btn-to-admin">${ICONS.settings}<span>运营后台（演示）</span></button>
           <button class="btn-outline btn-sm" id="btn-back-console">${state.signedIn ? '返回控制台' : '登录控制台'}</button>
           ` : `
           <a class="nav-doc-btn" id="topbar-open-docs" href="${escHtml(docsEntryUrl.href)}" target="_blank" rel="noopener noreferrer" title="新标签页打开 API 文档">
@@ -904,7 +653,6 @@
             <span>API 文档</span>
             ${ICONS.ext}
           </a>
-          <a class="nav-doc-btn" id="topbar-open-updates" href="${escHtml(updatesUrl.href)}" target="_blank" rel="noopener noreferrer">更新日志 ${ICONS.ext}</a>
           <span class="lang-pill">${ICONS.globe} 中</span>
           <span class="avatar-circle" title="企业账号">X</span>
           `}
@@ -1274,7 +1022,7 @@
   // Keep the document editor mounted so a menu switch leaves unsaved inputs intact.
   function showOpsSection(section) {
     state.opsSection = section;
-    setRoute(section === 'updates' ? updatesAdminHash : opsHash);
+    setRoute(section === 'announcements' ? announcementsHash : opsHash);
     document.querySelectorAll('.ops-menu [aria-controls]').forEach((item) => {
       const id = item.getAttribute('aria-controls');
       const active = id === 'ops-' + section;
@@ -1505,7 +1253,7 @@
             ${menuItem('消费明细', ICONS.scroll)}
             <h2>内容管理</h2>
             ${menuItem('API 文档管理', ICONS.book, 'docs')}
-            ${menuItem('更新日志', lineIcon('<path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/>'), 'updates')}
+            ${menuItem('公告管理', ICONS.announce, 'announcements')}
           </nav>
           <button id="ops-collapse" aria-controls="ops-menu">${ICONS.chevronRight}</button>
         </aside>
@@ -1538,7 +1286,7 @@
                 <section class="admin-editor-area">${editorHtml}</section>
               </div>
             </section>
-            <section id="ops-updates" hidden>${renderUpdatesAdmin()}</section>
+            <section id="ops-announcements" hidden>${renderAnnouncements()}</section>
           </main>
         </div>
       </div>
@@ -1636,13 +1384,12 @@
   // ==================== MAIN RENDER & EVENT BINDING ====================
   function render() {
     const root = document.getElementById('app');
-    const titles = { login: '登录 TokenHub', docs: 'API 文档', updates: '更新日志', admin: 'TokenHub 运营后台' };
+    const titles = { login: '登录 TokenHub', docs: 'API 文档', admin: 'TokenHub 运营后台' };
     document.title = titles[state.view] ? titles[state.view] + ' · 日日新 SenseNova' : initialTitle;
     let body = '';
     if (state.view === 'console') body = renderConsoleView();
     else if (state.view === 'login') body = renderLoginView();
     else if (state.view === 'docs') body = renderDocsView();
-    else if (state.view === 'updates') body = renderUpdatesView();
     else body = renderAdminView();
 
     root.innerHTML = body + renderModal();
@@ -1815,7 +1562,7 @@
 
     // Admin events
     if (state.view === 'admin') {
-      bindUpdatesAdmin();
+      bindAnnouncements();
       showOpsSection(state.opsSection);
       setOpsCollapsed(opsCollapsed);
       const collapse = document.getElementById('ops-collapse');
@@ -1851,8 +1598,6 @@
       resetBtn.onclick = () => {
         if (!window.confirm('确认重置全部演示数据？本地修改将丢失。')) return;
         state.docs = JSON.parse(JSON.stringify(window.INITIAL_DOC_NODES));
-        state.updates = DEFAULT_UPDATES.slice();
-        saveStorage(STORAGE_UPDATES_KEY, state.updates);
         state.apiKeys = JSON.parse(JSON.stringify(window.INITIAL_API_KEYS));
         saveStorage(STORAGE_DOCS_KEY, state.docs);
         saveStorage(STORAGE_KEYS_KEY, state.apiKeys);
@@ -2330,18 +2075,13 @@
   window.addEventListener('storage', (event) => {
     if (event.storageArea !== localStorage) return;
     if (event.key === STORAGE_NOTICE_KEY || event.key === null) {
-      state.notice = loadStorage(STORAGE_NOTICE_KEY, DEFAULT_NOTICE);
-    }
-    if (event.key === STORAGE_UPDATES_KEY || event.key === null) {
-      state.updates = loadStorage(STORAGE_UPDATES_KEY, DEFAULT_UPDATES);
-      if (state.view === 'admin') refreshUpdateRows();
+      state.notice = loadNotice();
     }
     if ((event.key === STORAGE_DOCS_KEY || event.key === null) && state.view !== 'admin') {
       state.docs = loadStorage(STORAGE_DOCS_KEY, window.INITIAL_DOC_NODES);
       if (state.view === 'docs') render();
     }
     if (state.view === 'login') updateLoginBanner();
-    if (state.view === 'updates' && [STORAGE_UPDATES_KEY, STORAGE_DOCS_KEY, null].includes(event.key)) render();
   });
   try { state.signedIn = sessionStorage.getItem(DEMO_SESSION_KEY) === '1'; } catch {}
   renderRoute();
